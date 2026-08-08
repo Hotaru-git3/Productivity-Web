@@ -189,9 +189,11 @@ export const ChatManager = {
       }
     }
 
+    const isLocalDev = import.meta.env.DEV;
+    const proxyUrl = isLocalDev ? "/api/nvidia/chat/completions" : "/.netlify/functions/chat-proxy";
     const apiKey = import.meta.env.VITE_NVIDIA_API_KEY;
-    
-    if (!apiKey) {
+
+    if (isLocalDev && !apiKey) {
       showToast("NVIDIA API Key belum dipasang di .env!", "error");
       return;
     }
@@ -269,12 +271,14 @@ export const ChatManager = {
       }
       this._lastRequestTime = now;
 
-      // 🔥 PAKAI PROXY
+      // 🔥 PAKAI PROXY UNTUK VITE DEV ATAU NETLIFY FUNCTION
       console.log("📤 Sending to NVIDIA:", requestBody.model);
-      const response = await fetch("/api/nvidia/chat/completions", {
+      const response = await fetch(proxyUrl, {
         method: "POST",
-        headers: {
+        headers: isLocalDev ? {
           "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        } : {
           "Content-Type": "application/json"
         },
         body: JSON.stringify(requestBody)
