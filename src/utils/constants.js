@@ -19,12 +19,14 @@ export const DEFAULT_WORDS = [
   { kanji: "継続", romaji: "Keizoku", meaning: "Konsistensi" }
 ];
 
-export function getWordOfDay() {
-  const today = new Date();
-  const dayOfYear = Math.floor((today - new Date(today.getFullYear(), 0, 0)) / (1000 * 60 * 60 * 24));
+export function getWordOfDay(now = new Date()) {
+  const dayOfYear = Math.round(
+    (Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) -
+      Date.UTC(now.getFullYear(), 0, 0)) / (1000 * 60 * 60 * 24)
+  );
   const index = dayOfYear % DEFAULT_WORDS.length;
   return DEFAULT_WORDS[index];
-};
+}
 
 export const MUSIC_PLAYLISTS = {
   lofi: { name: "Lo-Fi Study Beats", file: "/music/lofi.mp3", icon: "fa-headphones" },

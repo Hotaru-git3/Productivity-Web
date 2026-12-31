@@ -1,10 +1,33 @@
 import { AppState } from "./state";
-import ApexCharts from 'apexcharts';
-
-let chartInstance = null;
+import {
+  todayKey, addDaysToKey, dateKeyFromValue, daysUntilDeadline,
+  deadlineLabel, formatDateKeyId, isScheduledOnDay, routineStreak
+} from "../utils/dateLocal";
 
 export const Dashboard = {
+  _framePending: false,
+
+  // Update beruntun dalam satu frame disatukan jadi satu render pada
+  // frame berikutnya. Render membaca AppState terbaru saat frame jalan,
+  // jadi mutasi terakhir tidak pernah hilang.
   update() {
+    if (this._framePending) return;
+    this._framePending = true;
+    const run = () => {
+      this._framePending = false;
+      this._updateNow();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else run();
+  },
+
+  // Render saat itu juga, untuk logout dan pengujian.
+  flushUpdate() {
+    this._framePending = false;
+    this._updateNow();
+  },
+
+  _updateNow() {
     const pendingTasks = AppState.tasks.filter(t => !t.done);
     const doneTasks = AppState.tasks.filter(t => t.done);
 
@@ -21,98 +44,18 @@ export const Dashboard = {
     this.renderHeatmap();
     this.updateMiniStats();
     this.updateRoutineWidget();
-    this.renderUpcomingRoutines();
   },
 
   // Di dalam object Dashboard, tambahkan method ini:
 
-renderUpcomingRoutines() {
-  const container = document.getElementById("upcomingRoutines");
-  if (!container) return;
-
-  const routines = AppState.routines || [];
-  const today = new Date().toISOString().split("T")[0];
-  const todayName = ["minggu", "senin", "selasa", "rabu", "kamis", "jumat", "sabtu"][new Date().getDay()];
-  const now = new Date();
-  const currentHour = now.getHours();
-  const currentMinute = now.getMinutes();
-
-  // Filter rutinitas yang berlaku hari ini & belum selesai
-  let todayRoutines = routines.filter(r => {
-    const isToday = (!r.days || r.days.length === 0) || r.days.includes(todayName);
-    const isNotDone = !r.history?.[today];
-    return isToday && isNotDone;
-  });
-
-  // Parse waktu mulai ke menit untuk sorting
-  todayRoutines = todayRoutines.map(r => {
-    const [startHour, startMinute] = (r.startTime || "00:00").split(":").map(Number);
-    const startMinutes = startHour * 60 + startMinute;
-    const currentMinutes = currentHour * 60 + currentMinute;
-    const isNow = startMinutes <= currentMinutes && currentMinutes <= (startMinutes + 60); // dalam 1 jam setelah start
-    return { ...r, startMinutes, isNow };
-  });
-
-  // Urutkan: yang "Sekarang" duluan, lalu berdasarkan jam terdekat
-  todayRoutines.sort((a, b) => {
-    if (a.isNow && !b.isNow) return -1;
-    if (!a.isNow && b.isNow) return 1;
-    return a.startMinutes - b.startMinutes;
-  });
-
-  // Ambil maksimal 3 item
-  const upcoming = todayRoutines.slice(0, 3);
-
-  if (upcoming.length === 0) {
-    container.innerHTML = `
-      <div class="text-center py-6 text-gray-400 text-sm">
-        ✨ Semua rutinitas hari ini sudah selesai! Istirahat dulu ya.
-      </div>
-    `;
-    return;
-  }
-
-  // Grid 2 kolom (desktop), 1 kolom (mobile)
-  container.innerHTML = `
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      ${upcoming.map(routine => {
-        const timeRange = `${routine.startTime || '??:??'} - ${routine.endTime || '??:??'}`;
-        const streak = routine.streak || 0;
-        const isNow = routine.isNow;
-        
-        return `
-          <div class="group glass-card card-animate p-3 rounded-xl border border-gray-100 dark:border-gray-800 hover:shadow-md transition-all duration-300 hover:scale-[1.01]">
-            <div class="flex items-start gap-2">
-              <span class="text-2xl">${routine.icon || '📌'}</span>
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <p class="font-medium text-sm truncate">${escapeHtml(routine.title)}</p>
-                  ${streak > 0 ? `
-                    <span class="inline-flex items-center gap-1 text-[10px] font-semibold text-orange-500 bg-orange-100 dark:bg-orange-900/30 px-1.5 py-0.5 rounded-full">
-                      <i class="fa-solid fa-fire text-[9px]"></i> ${streak}
-                    </span>
-                  ` : ''}
-                  ${isNow ? `
-                    <span class="inline-flex items-center gap-1 text-[10px] font-semibold text-green-600 bg-green-100 dark:bg-green-900/30 px-1.5 py-0.5 rounded-full animate-pulse">
-                      <i class="fa-solid fa-clock"></i> Sekarang
-                    </span>
-                  ` : ''}
-                </div>
-                <p class="text-xs text-gray-500 mt-1 flex items-center gap-1">
-                  <i class="fa-regular fa-clock"></i> ${timeRange}
-                </p>
-              </div>
-              <button onclick="window.app.switchTab('routines')" 
-                class="text-xs text-primary hover:underline whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-                Kerjakan →
-              </button>
-            </div>
-          </div>
-        `;
-      }).join('')}
-    </div>
-  `;
-},
+  bindSwitchTabButtons(container) {
+    if (!container || typeof container.querySelectorAll !== "function") return;
+    container.querySelectorAll("[data-switch-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        window.app?.switchTab(button.dataset.switchTab);
+      });
+    });
+  },
 
   renderUpNext(pendingTasks) {
   const list = document.getElementById("upNextList");
@@ -126,260 +69,95 @@ renderUpcomingRoutines() {
 
   if (withDeadline.length === 0) {
     list.innerHTML = `
-      <li class="text-sm text-gray-500 py-4 text-center bg-gray-50 dark:bg-gray-800/50 rounded-lg">
-        ✅ Tidak ada deadline mendekat. Santai dulu!
+      <li class="empty-state">
+        Tidak ada deadline yang mendekat. Tambah tugas baru dari menu Tugas kalau ada.
       </li>
     `;
     return;
   }
 
   list.innerHTML = withDeadline.map(t => {
-    const deadlineDate = new Date(t.deadline);
-    const today = new Date();
-    const daysLeft = Math.ceil((deadlineDate - today) / (1000 * 60 * 60 * 24));
-    
-    let label = '';
-    let colorClass = '';
-    let bgClass = '';
-
-    if (daysLeft <= 0) {
-      label = '⚠️ TERLEWAT';
-      colorClass = 'text-red-700';
-      bgClass = 'bg-red-100 dark:bg-red-900/40';
-    } else if (daysLeft === 1) {
-      label = '🔴 BESOK!';
-      colorClass = 'text-red-600';
-      bgClass = 'bg-red-100 dark:bg-red-900/40';
-    } else if (daysLeft === 2) {
-      label = `🟠 ${daysLeft} hari lagi`;
-      colorClass = 'text-orange-600';
-      bgClass = 'bg-orange-100 dark:bg-orange-900/40';
-    } else if (daysLeft <= 5) {
-      label = `🟡 ${daysLeft} hari lagi`;
-      colorClass = 'text-yellow-700';
-      bgClass = 'bg-yellow-100 dark:bg-yellow-900/40';
-    } else {
-      label = `🟢 ${daysLeft} hari lagi`;
-      colorClass = 'text-green-600';
-      bgClass = 'bg-green-100 dark:bg-green-900/40';
-    }
-
-    // Format deadline jadi lebih rapi
-    const formattedDate = deadlineDate.toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric'
-    });
+    const daysLeft = daysUntilDeadline(t.deadline);
+    const label = deadlineLabel(daysLeft);
+    const colorClass = daysLeft <= 1 ? 'chip-danger'
+      : daysLeft <= 5 ? 'chip-warning' : 'chip-accent';
+    const formattedDate = formatDateKeyId(dateKeyFromValue(t.deadline));
 
     return `
-      <li class="flex justify-between items-center p-3 rounded-lg ${bgClass} border border-gray-100 dark:border-gray-700 transition-all hover:shadow-sm">
+      <li class="clickable-row flex items-center gap-1 rounded-2xl border border-line bg-surface p-2 sm:gap-2 sm:p-3">
+        <button type="button" class="deadline-check" data-complete-task="${escapeHtml(t.id)}"
+          aria-label="Tandai selesai: ${escapeHtml(t.title)}" title="Tandai selesai">
+          <span class="deadline-check-circle" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+        </button>
         <div class="flex-1 min-w-0">
           <p class="font-medium text-sm truncate">${escapeHtml(t.title)}</p>
-          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-            <i class="fa-regular fa-calendar mr-1"></i> ${formattedDate}
+          <p class="text-xs text-muted dark:text-muted mt-0.5">
+            <i class="fa-regular fa-calendar mr-1" aria-hidden="true"></i> ${formattedDate}
           </p>
         </div>
-        <div class="ml-3 flex-shrink-0">
-          <span class="text-xs font-bold px-2 py-1 rounded-md whitespace-nowrap ${colorClass} ${bgClass}">
-            ${label}
-          </span>
-        </div>
+        <span class="chip ${colorClass} flex-none">${label}</span>
       </li>
     `;
   }).join("");
+
+  // Shortcut centang memakai jalur toggle yang sama dengan menu Tugas.
+  // Listener dipasang di sini, bukan handler inline, supaya id tugas tidak
+  // pernah masuk ke konteks kode. window.taskManager menghindari circular
+  // import Dashboard dan TaskManager.
+  list.querySelectorAll("[data-complete-task]").forEach((button) => {
+    button.addEventListener("click", () => {
+      window.taskManager?.toggle(button.dataset.completeTask);
+    });
+  });
 },
 
   renderChart(pending, done) {
   const container = document.getElementById("taskChart");
   if (!container) return;
 
-  const isDark = document.documentElement.classList.contains("dark");
-  
-  // Warna lebih soft
-  const colors = {
-    done: '#10B981',
-    pending: '#EF4444'
-  };
-  
-  const options = {
-    series: [done, pending],
-    labels: ['Selesai', 'Nunggak'],
-    colors: [colors.done, colors.pending],
-    chart: {
-      type: 'donut',
-      height: 280,
-      width: '100%',
-      background: 'transparent',
-      toolbar: { show: false },
-      animations: {
-        enabled: true,
-        easing: 'easeinout',
-        speed: 1200, // Lebih lambat = lebih smooth
-        animateGradually: { 
-          enabled: true, 
-          delay: 200 // Delay antar segment
-        },
-        dynamicAnimation: {
-          enabled: true,
-          speed: 800
-        }
-      },
-      dropShadow: {
-        enabled: true,
-        top: 2,
-        left: 0,
-        blur: 8,
-        color: '#000',
-        opacity: 0.1
-      }
-    },
-    plotOptions: {
-      pie: {
-        donut: {
-          size: '68%',
-          background: 'transparent',
-          labels: {
-            show: true,
-            name: { 
-              show: true, 
-              fontSize: '14px', 
-              fontFamily: 'Inter, sans-serif', 
-              color: isDark ? '#F9FAFB' : '#111827',
-              offsetY: -10
-            },
-            value: { 
-              show: true, 
-              fontSize: '24px', 
-              fontFamily: 'Inter, sans-serif', 
-              fontWeight: 'bold', 
-              color: isDark ? '#F9FAFB' : '#111827', 
-              offsetY: 10,
-              formatter: (val) => val 
-            },
-            total: { 
-              show: true, 
-              label: 'Total', 
-              fontSize: '12px', 
-              fontFamily: 'Inter, sans-serif',
-              color: isDark ? '#9CA3AF' : '#6B7280', 
-              formatter: (val) => done + pending,
-              offsetY: 25
-            }
-          }
-        },
-        pie: {
-          expandOnClick: true,
-          donut: {
-            background: 'transparent'
-          }
-        }
-      }
-    },
-    legend: {
-      position: 'bottom',
-      horizontalAlign: 'center',
-      fontSize: '13px',
-      fontFamily: 'Inter, sans-serif',
-      labels: { 
-        colors: isDark ? '#9CA3AF' : '#4B5563', 
-        useSeriesColors: false 
-      },
-      markers: { 
-        width: 10, 
-        height: 10, 
-        radius: 6,
-        hoverAnimation: true
-      },
-      itemMargin: { horizontal: 15, vertical: 8 },
-      onItemClick: { toggleDataSeries: true },
-      onItemHover: { highlightDataSeries: true }
-    },
-    tooltip: {
-      theme: isDark ? 'dark' : 'light',
-      y: { formatter: (val) => `${val} tugas` },
-      style: {
-        fontSize: '12px',
-        fontFamily: 'Inter, sans-serif'
-      }
-    },
-    stroke: { 
-      show: false,
-      width: 0
-    },
-    dataLabels: { 
-      enabled: false 
-    },
-    fill: {
-      type: 'gradient',
-      gradient: {
-        shade: 'dark',
-        type: 'vertical',
-        shadeIntensity: 0.3,
-        gradientToColors: [colors.done, colors.pending],
-        inverseColors: false,
-        opacityFrom: 0.9,
-        opacityTo: 0.95,
-        stops: [0, 100]
-      }
-    },
-    states: {
-      hover: { 
-        filter: { 
-          type: 'darken', 
-          value: 0.08 
-        }
-      },
-      active: {
-        allowMultipleDataPointsSelection: false,
-        filter: { type: 'darken', value: 0.05 }
-      }
-    },
-    responsive: [{
-      breakpoint: 480,
-      options: {
-        chart: { height: 240 },
-        legend: { position: 'bottom', fontSize: '11px' },
-        plotOptions: { pie: { donut: { labels: { value: { fontSize: '18px' } } } } }
-      }
-    }]
-  };
+  const total = done + pending;
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+  const doneWidth = total > 0 ? (done / total) * 100 : 0;
+  const pendingWidth = total > 0 ? (pending / total) * 100 : 0;
 
-  // Handle resize untuk responsive smooth
-  if (!this._resizeHandler) {
-    this._resizeHandler = () => {
-      if (chartInstance && window.innerWidth <= 768) {
-        chartInstance.updateOptions({
-          chart: { height: 240 },
-          plotOptions: { pie: { donut: { labels: { value: { fontSize: '18px' } } } } }
-        });
-      } else if (chartInstance && window.innerWidth > 768) {
-        chartInstance.updateOptions({
-          chart: { height: 280 },
-          plotOptions: { pie: { donut: { labels: { value: { fontSize: '24px' } } } } }
-        });
-      }
-    };
-    window.addEventListener('resize', () => {
-      clearTimeout(this._resizeTimer);
-      this._resizeTimer = setTimeout(this._resizeHandler, 150);
-    });
+  if (total === 0) {
+    container.innerHTML = `
+      <p class="text-2xl font-extrabold tracking-tight">Belum ada tugas</p>
+      <p class="mt-1 text-sm text-muted">Tambahkan tugas pertamamu, progresnya akan tampil di sini.</p>
+      <p class="mt-2 text-sm text-muted">${done} dari ${total} tugas sudah tuntas${pending > 0 ? `, ${pending} masih menunggu` : ""}.</p>
+    <div class="task-stack mt-2" role="img" aria-label="Belum ada tugas"></div>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+        <span class="inline-flex items-center gap-2"><span class="legend-dot legend-dot-done" aria-hidden="true"></span>Selesai: 0 tugas</span>
+        <span class="inline-flex items-center gap-2"><span class="legend-dot legend-dot-pending" aria-hidden="true"></span>Belum selesai: 0 tugas</span>
+      </div>
+    `;
+    return;
   }
 
-  if (chartInstance) {
-    // Update dengan animasi smooth
-    chartInstance.updateOptions(options, false, true, false);
-    chartInstance.updateSeries([done, pending], true);
-  } else {
-    chartInstance = new ApexCharts(container, options);
-    chartInstance.render().then(() => {
-      // Tambahin effect fade in selesai render
-      container.style.opacity = '0';
-      setTimeout(() => {
-        container.style.transition = 'opacity 0.5s ease';
-        container.style.opacity = '1';
-      }, 50);
+  container.innerHTML = `
+    <p class="flex flex-wrap items-baseline gap-x-2">
+      <span class="text-5xl font-extrabold tracking-tight">${percent}%</span>
+      <span class="text-sm font-medium text-muted">tugas selesai</span>
+    </p>
+    <p class="mt-2 text-sm text-muted">${done} dari ${total} tugas sudah tuntas${pending > 0 ? `, ${pending} masih menunggu` : ""}.</p>
+    <div class="task-stack mt-2" role="img"
+      aria-label="Progres tugas: ${done} dari ${total} tugas selesai, ${pending} belum selesai">
+      <div class="task-stack-done" data-stack-width="${doneWidth}" style="width: 0%"></div>
+      <div class="task-stack-pending" data-stack-width="${pendingWidth}" style="width: 0%"></div>
+    </div>
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+      <span class="inline-flex items-center gap-2"><span class="legend-dot legend-dot-done" aria-hidden="true"></span>Selesai: <strong>${done} tugas</strong></span>
+      <span class="inline-flex items-center gap-2"><span class="legend-dot legend-dot-pending" aria-hidden="true"></span>Belum selesai: <strong>${pending} tugas</strong></span>
+    </div>
+    <p class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4 text-xs text-muted"><span>Total ${total} tugas tercatat</span><span>${100 - percent}% belum selesai</span></p>
+  `;
+
+  // Lebar bar dianimasikan dari nol; reduced-motion mematikannya lewat CSS global.
+  requestAnimationFrame(() => {
+    container.querySelectorAll("[data-stack-width]").forEach((segment) => {
+      segment.style.width = `${segment.dataset.stackWidth}%`;
     });
-  }
+  });
 },
 
   renderHeatmap() {
@@ -387,58 +165,70 @@ renderUpcomingRoutines() {
   if (!grid) return;
   grid.innerHTML = "";
 
-  const today = new Date();
+  const today = todayKey();
   for (let i = 29; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = addDaysToKey(today, -i);
+    const d = new Date(`${dateStr}T00:00:00`);
     const count = AppState.activityLog[dateStr] || 0;
 
-    let colorClass = "bg-gray-200 dark:bg-gray-700";
-    if (count >= 1 && count <= 2) colorClass = "bg-indigo-300 dark:bg-indigo-900/60";
-    else if (count >= 3 && count <= 4) colorClass = "bg-indigo-400 dark:bg-indigo-700";
-    else if (count >= 5) colorClass = "bg-indigo-600 dark:bg-indigo-500";
+    let colorClass = "heat-0";
+    if (count >= 1 && count <= 2) colorClass = "heat-1";
+    else if (count >= 3 && count <= 4) colorClass = "heat-2";
+    else if (count >= 5) colorClass = "heat-3";
 
-    const box = document.createElement("div");
-    box.className = `w-4 h-4 md:w-5 md:h-5 rounded-sm ${colorClass} transition-all duration-300 hover:ring-2 hover:ring-primary cursor-pointer`;
-    box.title = `${dateStr}: ${count} aktivitas`; // tooltip native (works on mobile tap & hold)
-    
-    // 🔥 TAMBAHKAN UNTUK MOBILE: tampilkan detail saat tap
+    const box = document.createElement("button");
+    box.type = "button";
+    box.className = `heat-cell ${colorClass}`;
+    const label = `${d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}: ${count} aktivitas`;
+    box.setAttribute("aria-label", label);
+    box.title = label;
     box.addEventListener("click", (e) => {
       e.stopPropagation();
       this.showHeatmapDetail(dateStr, count, box);
     });
-    
+
     grid.appendChild(box);
   }
 },
 
 showHeatmapDetail(dateStr, count, targetBox) {
-  // Hapus tooltip sementara yang mungkin sudah ada
-  const existingTooltip = document.getElementById("heatmap-tooltip");
-  if (existingTooltip) existingTooltip.remove();
-  
-  // Buat tooltip custom
+  document.getElementById("heatmap-tooltip")?.remove();
+
   const tooltip = document.createElement("div");
   tooltip.id = "heatmap-tooltip";
-  tooltip.className = "fixed z-50 bg-gray-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg pointer-events-none animate-fade-in";
-  tooltip.innerHTML = `
-    <strong>${dateStr}</strong><br>
-    ${count} aktivitas
-    <div class="text-[10px] text-gray-300 mt-1">${count === 0 ? 'Tidak ada aktivitas' : count === 1 ? '1 aktivitas' : `${count} aktivitas`}</div>
-  `;
-  
+  tooltip.className = "fixed z-50 px-3 py-2 text-xs pointer-events-none animate-fade-in";
+  tooltip.setAttribute("role", "status");
+  const strong = document.createElement("strong");
+  strong.textContent = dateStr;
+  const detail = document.createElement("div");
+  detail.className = "mt-1 text-[11px] opacity-80";
+  detail.textContent = count === 0 ? "Tidak ada aktivitas" : `${count} aktivitas`;
+  tooltip.append(strong, document.createElement("br"), detail);
   document.body.appendChild(tooltip);
-  
-  // Posisikan di dekat box yang diklik
+
+  // Clamp penuh ke viewport: tepi kiri, kanan, dan atas tidak kepotong.
   const rect = targetBox.getBoundingClientRect();
-  tooltip.style.left = `${rect.left + rect.width / 2 - 60}px`;
-  tooltip.style.top = `${rect.top - 40}px`;
-  
-  // Auto hilang setelah 2 detik
-  setTimeout(() => {
-    if (tooltip) tooltip.remove();
-  }, 2000);
+  const tipRect = tooltip.getBoundingClientRect();
+  const margin = 8;
+  const maxLeft = Math.max(margin, window.innerWidth - tipRect.width - margin);
+  const left = Math.min(
+    Math.max(rect.left + rect.width / 2 - tipRect.width / 2, margin),
+    maxLeft
+  );
+  let top = rect.top - tipRect.height - margin;
+  if (top < margin) top = rect.bottom + margin;
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+
+  const dismiss = () => {
+    tooltip.remove();
+    document.removeEventListener("click", dismiss);
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (e) => { if (e.key === "Escape") dismiss(); };
+  document.addEventListener("click", dismiss);
+  document.addEventListener("keydown", onKey);
+  setTimeout(dismiss, 2500);
 },
 
   updateMiniStats() {
@@ -450,10 +240,10 @@ showHeatmapDetail(dateStr, count, targetBox) {
     }
 
     if (todayTasksDone) {
-      const today = new Date().toISOString().split("T")[0];
+      const today = todayKey();
       const completedToday = AppState.tasks.filter(t => {
         if (!t.done || !t.completedAt) return false;
-        return t.completedAt.split("T")[0] === today;
+        return dateKeyFromValue(t.completedAt) === today;
       });
       todayTasksDone.innerText = completedToday.length;
     }
@@ -461,12 +251,10 @@ showHeatmapDetail(dateStr, count, targetBox) {
 
   getStreak() {
     let streak = 0;
-    const today = new Date();
-    for (let i = 0; i < 30; i++) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split("T")[0];
-      if (AppState.activityLog[dateStr] && AppState.activityLog[dateStr] > 0) streak++;
+    const today = todayKey();
+    for (let i = 0; i < 365; i++) {
+      const dateStr = addDaysToKey(today, -i);
+      if (AppState.activityLog[dateStr] > 0) streak++;
       else if (i > 0) break;
     }
     return streak;
@@ -477,13 +265,11 @@ showHeatmapDetail(dateStr, count, targetBox) {
     if (!container) return;
 
     const routines = AppState.routines || [];
-    const today = new Date().toISOString().split("T")[0];
-    const todayName = ["minggu", "senin", "selasa", "rabu", "kamis", "jumat", "sabtu"][new Date().getDay()];
+    const today = todayKey();
 
-    const todayRoutines = routines.filter(r => {
-      if (!r.days || r.days.length === 0) return true;
-      return r.days.includes(todayName);
-    });
+    const todayRoutines = routines
+      .filter(r => isScheduledOnDay(r.days))
+      .sort((a, b) => String(a.startTime || "99:99").localeCompare(String(b.startTime || "99:99")));
 
     const completedToday = todayRoutines.filter(r => r.history?.[today]).length;
     const totalToday = todayRoutines.length;
@@ -491,17 +277,15 @@ showHeatmapDetail(dateStr, count, targetBox) {
 
     if (totalToday === 0) {
       container.innerHTML = `
-        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 text-gradient">
-          <div class="flex justify-between items-center mb-3">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-  <i class="fa-solid fa-calendar-check text-primary"></i> 
-  <span class="text-gradient">Today's Routine</span>
-</h3>
-            <button onclick="window.app.switchTab('routines')" class="text-xs text-primary hover:underline">Setup →</button>
+        <div class="card h-full p-5">
+          <div class="mb-3 flex items-center justify-between gap-3">
+            <h3 class="min-w-0 font-bold">Rutinitas hari ini</h3>
+            <button type="button" data-switch-tab="routines" class="min-h-[44px] shrink-0 whitespace-nowrap px-2 text-sm font-semibold text-primary hover:underline">Atur</button>
           </div>
-          <p class="text-sm text-gray-500 text-center py-4">Belum ada rutinitas untuk hari ini.</p>
+          <div class="empty-state">Belum ada rutinitas untuk hari ini. Tambahkan dari menu Rutinitas.</div>
         </div>
       `;
+      this.bindSwitchTabButtons(container);
       return;
     }
 
@@ -511,21 +295,21 @@ const upcoming = todayRoutines.filter(r => !r.history?.[today]).slice(0, 3);
 let upcomingHtml = '';
 if (upcoming.length > 0) {
   upcomingHtml = `
-  <div class="${upcoming.length === 1 ? 'grid grid-cols-1' : 'grid grid-cols-1'} gap-3">
+  <div class="grid grid-cols-1 gap-3 ${upcoming.length === 2 ? 'sm:grid-cols-2' : upcoming.length >= 3 ? 'sm:grid-cols-2 lg:grid-cols-3' : ''}">
     ${upcoming.map(r => `
-      <div class="rounded-xl p-3 transition cursor-pointer bg-indigo-50/60 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800/40 hover:bg-indigo-100/60 dark:hover:bg-indigo-900/30"
-        onclick="window.app.switchTab('routines')">
+      <button type="button" class="clickable-row w-full rounded-2xl border border-line bg-surface p-3 text-left"
+        data-switch-tab="routines">
         <div class="flex items-start gap-2">
-          <span class="text-xl">${r.icon || '📌'}</span>
+          <span class="shrink-0 text-xl" aria-hidden="true">${escapeHtml(r.icon || '📌')}</span>
           <div class="flex-1 min-w-0">
-            <p class="font-medium text-sm truncate text-indigo-900 dark:text-indigo-100">${r.title}</p>
-            <p class="text-xs text-indigo-400 dark:text-indigo-400 mt-0.5">
-              <i class="fa-regular fa-clock"></i> ${r.startTime || '??:??'} - ${r.endTime || '??:??'}
+            <p class="truncate text-sm font-medium">${escapeHtml(r.title)}</p>
+            <p class="text-xs text-muted mt-0.5">
+              <i class="fa-regular fa-clock" aria-hidden="true"></i> ${escapeHtml(r.startTime || '??:??')} - ${escapeHtml(r.endTime || '??:??')}
             </p>
-            ${r.streak > 0 ? `<p class="text-xs text-orange-500 mt-0.5">🔥 ${r.streak} hari</p>` : ''}
+            ${routineStreak(r.history, r.days) > 0 ? `<p class="mt-0.5 text-xs font-medium text-warning"><i class="fa-solid fa-fire" aria-hidden="true"></i> ${escapeHtml(routineStreak(r.history, r.days))} hari beruntun</p>` : ''}
           </div>
         </div>
-      </div>
+      </button>
     `).join('')}
   </div>
 `;
@@ -536,39 +320,38 @@ if (upcoming.length > 0) {
 }
 
     container.innerHTML = `
-  <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800">
-    <!-- Header + counter -->
-    <div class="flex justify-between items-center mb-3">
-      <h3 class="font-bold text-lg">📋<span class="text-gradient pl-2">Today's Routine</span></h3>
-      <span class="text-sm font-semibold text-primary">${completedToday}/${totalToday}</span>
+  <div class="card h-full p-5">
+    <div class="mb-3 flex items-center justify-between gap-3">
+      <h3 class="min-w-0 font-bold">Rutinitas hari ini</h3>
+      <span class="chip chip-accent">${completedToday} dari ${totalToday} selesai</span>
     </div>
-
-    <!-- Progress bar -->
-    <div class="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-      <div class="h-full bg-primary rounded-full transition-all" style="width: ${percent}%"></div>
+    <div class="progress-track" role="progressbar" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100" aria-label="Progres rutinitas hari ini">
+      <div class="progress-fill" style="width: ${percent}%"></div>
     </div>
-    <p class="text-xs text-gray-500 mt-2 mb-4">
-      ${percent === 100 ? "🎉 All done! Great job!" : `${totalToday - completedToday} more to go!`}
+    <p class="mb-4 mt-2 text-xs text-muted">
+      ${percent === 100 ? "Semua rutinitas hari ini selesai." : `Masih ada ${totalToday - completedToday} rutinitas lagi hari ini.`}
     </p>
 
     <!-- Preview grid 2 kolom (rutinitas belum selesai) -->
     ${upcomingHtml}
 
     <!-- Link ke semua rutinitas -->
-    <button onclick="window.app.switchTab('routines')" 
-      class="mt-4 w-full text-center text-xs text-primary hover:underline">
-      Lihat semua rutinitas →
+    <button type="button" data-switch-tab="routines"
+      class="mt-2 min-h-[44px] w-full text-center text-sm font-semibold text-primary hover:underline">
+      Lihat semua rutinitas
     </button>
   </div>
 `;
+    this.bindSwitchTabButtons(container);
   }
 };
 
 function escapeHtml(str) {
-  return str.replace(/[&<>]/g, function(m) {
+  return String(str ?? "").replace(/[&<>"']/g, function(m) {
     if (m === "&") return "&amp;";
     if (m === "<") return "&lt;";
     if (m === ">") return "&gt;";
-    return m;
+    if (m === '"') return "&quot;";
+    return "&#39;";
   });
 }

@@ -1,5 +1,6 @@
 let toastContainer = null;
-let toastQueue = [];
+
+const MAX_VISIBLE_TOASTS = 3;
 
 export function initToast() {
   toastContainer = document.getElementById("toastContainer");
@@ -7,174 +8,196 @@ export function initToast() {
     toastContainer = document.createElement("div");
     toastContainer.id = "toastContainer";
     toastContainer.className = "fixed bottom-5 right-5 z-50 flex flex-col gap-2";
+    toastContainer.setAttribute("aria-live", "polite");
     document.body.appendChild(toastContainer);
   }
 }
 
-export function showToast(message, type = "success", duration = 3000) {
+export function escapeToastHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function truncateTitle(title, maxLength = 60) {
+  const text = String(title ?? "").trim();
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength - 3).trimEnd()}...`;
+}
+
+function closeToast(toast, immediate = false) {
+  if (!toast || toast.dataset.closing === "true") return;
+  toast.dataset.closing = "true";
+  if (toast._timeoutId) clearTimeout(toast._timeoutId);
+  if (immediate) {
+    toast.remove();
+    return;
+  }
+  toast.style.opacity = "0";
+  toast.style.transition = "opacity 0.25s ease";
+  setTimeout(() => toast.remove(), 250);
+}
+
+// Jaga tumpukan: maksimal 3 toast terlihat, yang paling lama ditutup dulu.
+function trimToastStack() {
+  if (!toastContainer) return;
+  const visible = [...toastContainer.children].filter(
+    (child) => child.dataset.closing !== "true"
+  );
+  while (visible.length >= MAX_VISIBLE_TOASTS) {
+    closeToast(visible.shift(), true);
+  }
+}
+
+function buildToast({ variant, icon, title, message, messageHtml, duration, action }) {
   if (!toastContainer) initToast();
+  trimToastStack();
 
-  // Buat elemen toast
   const toast = document.createElement("div");
-  
-  // Konfigurasi berdasarkan tipe
-  const config = {
-    success: {
-      icon: "fa-check-circle",
-      bgColor: "bg-emerald-500",
-      borderColor: "border-emerald-600",
-      title: "Berhasil!",
-    },
-    error: {
-      icon: "fa-circle-exclamation",
-      bgColor: "bg-red-500",
-      borderColor: "border-red-600",
-      title: "Gagal!",
-    },
-    warning: {
-      icon: "fa-triangle-exclamation",
-      bgColor: "bg-amber-500",
-      borderColor: "border-amber-600",
-      title: "Peringatan!",
-    },
-    info: {
-      icon: "fa-circle-info",
-      bgColor: "bg-sky-500",
-      borderColor: "border-sky-600",
-      title: "Info",
-    },
-    celebration: {
-      icon: "fa-party-horn",
-      bgColor: "bg-gradient-to-r from-emerald-500 to-teal-500",
-      borderColor: "border-emerald-600",
-      title: "🎉 Selamat!",
-    },
-  };
+  toast.className = `toast toast-${variant} animate-slide-in-right`;
+  toast.setAttribute("role", variant === "error" ? "alert" : "status");
 
-  const selected = config[type] || config.success;
-  
-  toast.className = `${selected.bgColor} text-white px-4 py-3 rounded-xl shadow-lg flex items-start gap-3 animate-slide-in-right border-l-4 ${selected.borderColor} max-w-sm`;
-  toast.style.transform = "translateX(400px)";
-  toast.style.transition = "transform 0.3s ease";
-  
+  const bodyHtml = messageHtml ?? `<p class="mt-0.5 text-sm text-muted">${escapeToastHtml(message)}</p>`;
   toast.innerHTML = `
-    <div class="flex-shrink-0 mt-0.5">
-      <i class="fa-solid ${selected.icon} text-lg"></i>
+    <span class="toast-icon"><i class="fa-solid ${icon}" aria-hidden="true"></i></span>
+    <div class="min-w-0 flex-1">
+      <p class="text-sm font-bold">${escapeToastHtml(title)}</p>
+      ${bodyHtml}
+      ${action ? `<button type="button" class="toast-action mt-1 inline-flex min-h-[44px] items-center px-1 text-sm font-semibold text-primary hover:underline">${escapeToastHtml(action.label)}</button>` : ""}
     </div>
-    <div class="flex-1">
-      <p class="font-semibold text-sm">${selected.title}</p>
-      <p class="text-xs opacity-90 mt-0.5">${message}</p>
-    </div>
-    <button class="toast-close flex-shrink-0 text-white/70 hover:text-white transition">
-      <i class="fa-solid fa-times text-sm"></i>
+    <button type="button" class="icon-btn toast-close -mr-1 shrink-0" aria-label="Tutup notifikasi">
+      <i class="fa-solid fa-xmark" aria-hidden="true"></i>
     </button>
   `;
-  
+
   toastContainer.appendChild(toast);
-  
-  // Animate masuk
-  setTimeout(() => {
-    toast.style.transform = "translateX(0)";
-  }, 10);
-  
-  // Auto close
-  const timeoutId = setTimeout(() => {
-    closeToast(toast);
-  }, duration);
-  
-  // Close button handler
-  const closeBtn = toast.querySelector(".toast-close");
-  closeBtn.addEventListener("click", () => {
-    clearTimeout(timeoutId);
-    closeToast(toast);
-  });
-  
-  return toast;
-}
 
-function closeToast(toast) {
-  toast.style.transform = "translateX(400px)";
-  setTimeout(() => {
-    if (toast.parentNode) toast.remove();
-  }, 300);
-}
-
-// Toast khusus untuk tugas selesai (dengan animasi celebration)
-export function showTaskCompleteToast(taskTitle) {
-  if (!toastContainer) initToast();
-  
-  const toast = document.createElement("div");
-  toast.className = "bg-gradient-to-r from-emerald-500 to-teal-500 text-white px-5 py-4 rounded-xl shadow-2xl flex items-center gap-4 animate-bounce-in max-w-sm";
-  
-  toast.innerHTML = `
-    <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
-      <i class="fa-solid fa-check-double text-xl"></i>
-    </div>
-    <div class="flex-1">
-      <p class="font-bold text-sm">🎉 Tugas Selesai!</p>
-      <p class="text-xs opacity-90 mt-0.5">"${taskTitle.substring(0, 40)}"</p>
-      <p class="text-[10px] opacity-80 mt-1">Keep it up! 💪</p>
-    </div>
-    <div class="flex-shrink-0">
-      <i class="fa-solid fa-fire text-xl animate-pulse"></i>
-    </div>
-  `;
-  
-  toastContainer.appendChild(toast);
-  
-  // Auto close setelah 4 detik
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transform = "translateX(20px)";
-    toast.style.transition = "all 0.3s ease";
-    setTimeout(() => toast.remove(), 300);
-  }, 4000);
-  
-  return toast;
-}
-
-// Toast untuk deadline
-export function showDeadlineToast(taskTitle, daysLeft) {
-  if (!toastContainer) initToast();
-  
-  let bgColor = "bg-amber-500";
-  let icon = "fa-clock";
-  let title = "⏰ Deadline Mendekat!";
-  
-  if (daysLeft === 0) {
-    bgColor = "bg-red-500";
-    icon = "fa-circle-exclamation";
-    title = "⚠️ Deadline Hari Ini!";
-  } else if (daysLeft < 0) {
-    bgColor = "bg-red-600";
-    icon = "fa-skull";
-    title = "❗ Tugas Terlewat!";
+  toast._timeoutId = setTimeout(() => closeToast(toast), duration);
+  toast.querySelector(".toast-close").addEventListener("click", () => closeToast(toast));
+  if (action) {
+    toast.querySelector(".toast-action").addEventListener("click", () => {
+      closeToast(toast);
+      action.onClick?.();
+    });
   }
-  
-  const toast = document.createElement("div");
-  toast.className = `${bgColor} text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 animate-slide-in-right max-w-sm`;
-  
-  toast.innerHTML = `
-    <div class="flex-shrink-0">
-      <i class="fa-solid ${icon} text-lg"></i>
-    </div>
-    <div class="flex-1">
-      <p class="font-semibold text-sm">${title}</p>
-      <p class="text-xs opacity-90 mt-0.5">"${taskTitle.substring(0, 40)}"</p>
-      ${daysLeft === 1 ? `<p class="text-[10px] opacity-80 mt-1">Besok deadline! Jangan lupa dikerjain.</p>` : ""}
-      ${daysLeft === 0 ? `<p class="text-[10px] opacity-80 mt-1">Selesaikan hari ini!</p>` : ""}
-      ${daysLeft < 0 ? `<p class="text-[10px] opacity-80 mt-1">Sudah melewati deadline!</p>` : ""}
-    </div>
-  `;
-  
-  toastContainer.appendChild(toast);
-  
-  setTimeout(() => {
-    toast.style.opacity = "0";
-    toast.style.transform = "translateX(20px)";
-    toast.style.transition = "all 0.3s ease";
-    setTimeout(() => toast.remove(), 300);
-  }, 5000);
-  
+
   return toast;
+}
+
+export function showToast(message, type = "success", duration = 3000) {
+  const config = {
+    success: { icon: "fa-circle-check", title: "Berhasil" },
+    error: { icon: "fa-circle-exclamation", title: "Gagal" },
+    warning: { icon: "fa-triangle-exclamation", title: "Peringatan" },
+    info: { icon: "fa-circle-info", title: "Info" },
+    celebration: { icon: "fa-circle-check", title: "Berhasil" }
+  };
+  const selected = config[type] || config.success;
+  return buildToast({
+    variant: type === "celebration" ? "success" : type,
+    icon: selected.icon,
+    title: selected.title,
+    message,
+    duration
+  });
+}
+
+// Toast khusus untuk tugas selesai
+export function showTaskCompleteToast(taskTitle) {
+  return buildToast({
+    variant: "success",
+    icon: "fa-check-double",
+    title: "Tugas selesai",
+    message: `"${truncateTitle(taskTitle)}" sudah ditandai selesai.`,
+    duration: 4000
+  });
+}
+
+const DEADLINE_LABELS = {
+  overdue: "terlewat",
+  "h-0": "hari ini",
+  "h-1": "besok"
+};
+
+// items sudah terurut paling mendesak dulu: { title, type } dengan
+// type overdue, h-0, atau h-1. Mengembalikan teks ringkasan yang sama
+// untuk toast dan notifikasi browser.
+export function buildDeadlineSummary(items) {
+  const urgent = items[0];
+  const variant = urgent.type === "h-1" ? "warning" : "error";
+  const icon = urgent.type === "h-1" ? "fa-clock" : "fa-circle-exclamation";
+
+  if (items.length === 1) {
+    const titles = {
+      overdue: "Tugas terlewat",
+      "h-0": "Deadline hari ini",
+      "h-1": "Deadline mendekat"
+    };
+    const details = {
+      overdue: "Sudah melewati deadline. Segera selesaikan.",
+      "h-0": "Deadline-nya hari ini. Selesaikan hari ini.",
+      "h-1": "Deadline-nya besok. Kerjakan mulai sekarang."
+    };
+    return {
+      variant,
+      icon,
+      title: titles[urgent.type],
+      body: `"${truncateTitle(urgent.title)}". ${details[urgent.type]}`,
+      duration: 6000
+    };
+  }
+
+  const shown = items.slice(0, 3);
+  const rest = items.length - shown.length;
+  const lines = shown.map(
+    (item) => `"${truncateTitle(item.title, 48)}" (${DEADLINE_LABELS[item.type]})`
+  );
+  if (rest > 0) lines.push(`+${rest} tugas lainnya`);
+
+  const urgencyNote =
+    urgent.type === "overdue"
+      ? ", ada yang sudah terlewat"
+      : urgent.type === "h-0"
+        ? ", ada yang deadline hari ini"
+        : "";
+
+  return {
+    variant,
+    icon,
+    title: `${items.length} deadline dekat${urgencyNote}`,
+    body: lines.join("\n"),
+    lines,
+    duration: 8000
+  };
+}
+
+// Satu toast ringkasan untuk semua deadline pada satu putaran cek.
+export function showDeadlineSummaryToast(items, onViewTasks) {
+  if (!items.length) return null;
+  const summary = buildDeadlineSummary(items);
+
+  const messageHtml = summary.lines
+    ? `<ul class="mt-0.5 space-y-0.5 text-sm text-muted">${summary.lines
+        .map((line) => `<li class="truncate">${escapeToastHtml(line)}</li>`)
+        .join("")}</ul>`
+    : undefined;
+
+  return buildToast({
+    variant: summary.variant,
+    icon: summary.icon,
+    title: summary.title,
+    message: summary.body,
+    messageHtml,
+    duration: summary.duration,
+    action: onViewTasks ? { label: "Lihat tugas", onClick: onViewTasks } : null
+  });
+}
+
+// Jalur lama satu tugas, dipertahankan untuk pemanggil yang masih ada.
+export function showDeadlineToast(taskTitle, daysLeft, onViewTasks) {
+  const type = daysLeft < 0 ? "overdue" : daysLeft === 0 ? "h-0" : "h-1";
+  return showDeadlineSummaryToast([{ title: taskTitle, type }], onViewTasks);
 }

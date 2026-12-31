@@ -1,12 +1,39 @@
 <!doctype html>
-<html lang="id" class="dark">
+<html lang="id">
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Co-Dash, dashboard produktivitas mahasiswa: rutinitas, tugas, catatan, asisten AI, dan alat fokus." />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f8fa" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e171c" />
   <title>Co-Dash | Productivity Dashboard</title>
+  <script>
+    // Tema diterapkan sebelum paint supaya tidak ada flash tema yang salah.
+    // Sumber kebenaran: codash_settings.darkMode (light, dark, system).
+    (function () {
+      try {
+        var settings = JSON.parse(localStorage.getItem("codash_settings") || "null");
+        var mode = settings && settings.darkMode;
+        if (!mode) {
+          var legacy = localStorage.getItem("theme");
+          if (legacy === "dark" || legacy === "light") mode = legacy;
+        }
+        var isDark = mode === "dark" ||
+          ((mode === "system" || !mode) && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (isDark) document.documentElement.classList.add("dark");
+        var fontSizes = { small: "14px", medium: "16px", large: "18px" };
+        if (settings && fontSizes[settings.fontSize]) {
+          document.documentElement.style.fontSize = fontSizes[settings.fontSize];
+        }
+      } catch (e) { /* localStorage tidak tersedia, pakai tema terang */ }
+    })();
+  </script>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/src/style.css" />
   <link rel="icon" type="image/svg+xml"
     href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎓</text></svg>" />
@@ -14,820 +41,607 @@
     href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎓%3C/text%3E%3C/svg%3E" />
 </head>
 
-<body>
-  <!-- LOGIN SCREEN -->
-  <div id="loginScreen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gradient-soft">
-
-    <!-- Modal Login Glassmorphism -->
-    <div class="relative rounded-3xl overflow-hidden glass-card w-full max-w-md mx-auto animate-fade-in-up">
-
-      <!-- Decorative circle -->
-      <div class="absolute -top-10 -right-10 w-32 h-32 bg-primary/10 rounded-full blur-2xl"></div>
-      <div class="absolute -bottom-10 -left-10 w-40 h-40 bg-secondary/10 rounded-full blur-2xl"></div>
-
-      <!-- Header -->
-      <div class="text-center pt-8 px-8">
-        <div
-          class="w-16 h-16 logo-gradient bg-gradient-to-br from-primary to-secondary rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-lg animate-float">
-          <i class="fa-solid fa-graduation-cap text-3xl text-white"></i>
+<body class="bg-paper text-ink">
+  <!-- LAYAR LOGIN -->
+  <div id="loginScreen" class="fixed inset-0 z-50 flex overflow-y-auto bg-paper p-4">
+    <div class="card m-auto w-full max-w-md p-6 sm:p-8 animate-fade-in">
+      <div class="mb-6 flex items-center gap-3">
+        <div class="logo-mark h-11 w-11 text-lg" aria-hidden="true">
+          <i class="fa-solid fa-graduation-cap"></i>
         </div>
-        <h1 class="text-2xl font-bold text-gray-800 dark:text-white mb-1">Co-Dash</h1>
-        <p class="text-sm text-gray-500 dark:text-gray-400">Masuk atau daftar untuk melanjutkan produktivitas</p>
+        <div>
+          <h1 class="text-xl font-extrabold leading-tight">Co-Dash</h1>
+          <p class="text-sm text-muted">Rutinitas, tugas, dan catatan kuliah dalam satu tempat.</p>
+        </div>
       </div>
 
-      <!-- Tab Navigation -->
-      <div class="flex mx-8 mt-6 bg-gray-100 dark:bg-gray-800/50 rounded-xl p-1">
-        <button id="tabLogin"
-          class="tab-btn-login flex-1 py-2.5 text-sm font-medium rounded-lg transition-all duration-300 text-gray-800 dark:text-white bg-white dark:bg-gray-700 shadow-sm">Login</button>
-        <button id="tabRegister"
-          class="tab-btn-login flex-1 py-2.5 text-sm font-medium rounded-lg transition-all duration-300 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">Daftar</button>
+      <div class="mb-5 flex rounded-[11px] bg-surface-2 p-1" role="tablist" aria-label="Masuk atau daftar">
+        <button id="tabLogin" type="button" role="tab" aria-selected="true" class="login-tab">Login</button>
+        <button id="tabRegister" type="button" role="tab" aria-selected="false" class="login-tab">Daftar</button>
       </div>
 
-      <!-- Form Container -->
-      <div class="p-8 pt-5">
-        <!-- Login Form -->
-        <div id="loginForm" class="space-y-4 transition-all duration-300">
-          <div class="relative">
-            <i class="fa-solid fa-envelope absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-            <input type="email" id="loginEmail" placeholder="Email"
-              class="w-full pl-11 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all">
-          </div>
-          <div class="relative">
-            <i class="fa-solid fa-lock absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-            <input type="password" id="loginPassword" placeholder="Password"
-              class="w-full pl-11 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all">
-          </div>
-          <button onclick="handleEmailLogin()"
-            class="btn-primary w-full py-3 rounded-xl font-semibold transition-all duration-300 transform hover:scale-[1.02] active:scale-95">
-            <i class="fa-solid fa-arrow-right-to-bracket mr-2"></i> Login
-          </button>
-          <div class="text-center">
-            <button onclick="showResetPassword()" class="text-xs text-primary hover:underline transition">
-              Lupa password?
-            </button>
-          </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="label" for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" autocomplete="email" placeholder="nama@email.com" class="field" />
         </div>
-
-        <!-- Register Form -->
-        <div id="registerForm" class="hidden space-y-4 transition-all duration-300">
-          <div class="relative">
-            <i class="fa-solid fa-envelope absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-            <input type="email" id="registerEmail" placeholder="Email"
-              class="w-full pl-11 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all">
-          </div>
-          <div class="relative">
-            <i class="fa-solid fa-lock absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-            <input type="password" id="registerPassword" placeholder="Password (min. 6 karakter)"
-              class="w-full pl-11 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all">
-          </div>
-          <button onclick="handleEmailRegister()"
-            class="btn-primary w-full py-3 rounded-xl font-semibold transition-all duration-300 transform hover:scale-[1.02] active:scale-95">
-            <i class="fa-solid fa-user-plus mr-2"></i> Daftar
+        <div>
+          <label class="label" for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" autocomplete="current-password" placeholder="Password kamu" class="field" />
+        </div>
+        <button type="submit" class="btn-primary w-full">Login</button>
+        <div class="text-center">
+          <button type="button" id="forgotPasswordBtn" onclick="showResetPassword()" class="min-h-[44px] px-2 text-sm font-semibold text-primary hover:underline">
+            Lupa password?
           </button>
         </div>
+      </form>
 
-        <!-- Divider -->
-        <div class="relative my-6">
-          <div class="absolute inset-0 flex items-center">
-            <div class="w-full border-t border-gray-200 dark:border-gray-700"></div>
-          </div>
-          <div class="relative flex justify-center text-xs">
-            <span class="px-3 bg-white dark:bg-darkCard text-gray-400">atau</span>
-          </div>
+      <form id="registerForm" class="hidden space-y-4">
+        <div>
+          <label class="label" for="registerEmail">Email</label>
+          <input type="email" id="registerEmail" autocomplete="email" placeholder="nama@email.com" class="field" />
         </div>
+        <div>
+          <label class="label" for="registerPassword">Password</label>
+          <input type="password" id="registerPassword" autocomplete="new-password" placeholder="Minimal 6 karakter" class="field" />
+          <p class="mt-1 text-xs text-muted">Minimal 6 karakter.</p>
+        </div>
+        <button type="submit" class="btn-primary w-full">Daftar</button>
+      </form>
 
-        <!-- Google Button -->
-        <button onclick="window.auth.loginWithGoogle()"
-          class="w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 font-medium py-3 rounded-xl flex items-center justify-center gap-3 transition-all duration-300 transform hover:scale-[1.02] active:scale-95">
-          <img src="https://www.svgrepo.com/show/475656/google-color.svg" class="w-5 h-5" alt="Google" />
-          Lanjut dengan Google
-        </button>
+      <div class="my-6 flex items-center gap-3" aria-hidden="true">
+        <span class="h-px flex-1 bg-line"></span>
+        <span class="text-xs font-medium text-muted">atau</span>
+        <span class="h-px flex-1 bg-line"></span>
       </div>
+
+      <button type="button" onclick="window.handleGoogleLogin()" class="btn-secondary w-full">
+        <img src="https://www.svgrepo.com/show/475656/google-color.svg" class="h-5 w-5" alt="" width="20" height="20" />
+        Lanjut dengan Google
+      </button>
     </div>
   </div>
 
-  <!-- Reset Password Modal -->
-  <div id="resetModal"
-    class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center z-[100] p-4">
-    <div class="relative glass-card w-full max-w-sm mx-auto animate-fade-in-up rounded-2xl overflow-hidden">
-
-      <!-- Decorative circle -->
-      <div class="absolute -top-10 -right-10 w-32 h-32 bg-primary/10 rounded-full blur-2xl"></div>
-      <div class="absolute -bottom-10 -left-10 w-40 h-40 bg-secondary/10 rounded-full blur-2xl"></div>
-
-      <!-- Header -->
-      <div class="text-center pt-6 px-6">
-        <div class="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-3 shadow-lg"
-          style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
-          <i class="fa-solid fa-key text-2xl text-white"></i>
+  <!-- MODAL RESET PASSWORD -->
+  <div id="resetModal" class="modal-backdrop fixed inset-0 z-[100] hidden items-center justify-center p-4"
+    role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
+    <div class="modal-panel w-full max-w-sm p-6 animate-fade-in">
+      <h2 id="resetModalTitle" class="text-lg font-bold">Reset password</h2>
+      <p class="mt-1 text-sm text-muted">Kami kirim link reset ke email kamu. Cek juga folder Spam.</p>
+      <form id="resetForm">
+        <div class="mt-5">
+          <label class="label" for="resetEmail">Email</label>
+          <input type="email" id="resetEmail" autocomplete="email" placeholder="nama@email.com" class="field" />
         </div>
-        <h3 class="text-xl font-bold text-gray-800 dark:text-white">Reset Password</h3>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Kami akan kirim link reset ke email Anda</p>
-      </div>
-
-      <!-- Form -->
-      <div class="p-6 pt-2">
-        <div class="relative mb-4">
-          <i class="fa-solid fa-envelope absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-          <input type="email" id="resetEmail" placeholder="Email Anda"
-            class="w-full pl-11 pr-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all">
+        <div class="mt-6 flex gap-3">
+          <button type="button" onclick="closeResetModal()" class="btn-secondary flex-1">Batal</button>
+          <button type="submit" class="btn-primary flex-1">Kirim link</button>
         </div>
-
-        <!-- Pesan info -->
-        <div
-          class="text-xs text-gray-500 dark:text-gray-400 mb-5 flex items-center gap-2 justify-center bg-amber-50 dark:bg-amber-900/20 p-2 rounded-lg">
-          <i class="fa-regular fa-envelope text-amber-500"></i>
-          <span>Link reset akan dikirim ke email Anda.</span>
-          <span class="text-amber-600 dark:text-amber-400 font-medium">Cek folder Spam!</span>
-        </div>
-
-        <!-- Buttons -->
-        <div class="flex gap-3">
-          <button onclick="closeResetModal()"
-            class="flex-1 px-4 py-2.5 rounded-xl font-medium transition-all duration-300 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700">
-            Batal
-          </button>
-          <button onclick="handleResetPassword()"
-            class="flex-1 px-4 py-2.5 btn-primary glow rounded-xl font-semibold transition-all duration-300 transform hover:scale-[1.02] active:scale-95">
-            <i class="fa-solid fa-paper-plane mr-2"></i> Kirim
-          </button>
-        </div>
-      </div>
+      </form>
     </div>
   </div>
 
-  <!-- MAIN DASHBOARD -->
-  <div id="mainDashboard"
-    class="hidden flex h-screen w-full bg-gray-50 dark:bg-darkBg bg-gradient-soft text-gray-800 dark:text-gray-100">
-    <div id="overlay"
-      class="fixed inset-0 bg-black/40 z-40 lg:hidden opacity-0 pointer-events-none transition-opacity duration-300">
-    </div>
+  <!-- DASHBOARD UTAMA -->
+  <div id="mainDashboard" class="hidden h-dvh w-full overflow-hidden bg-paper text-ink">
+    <div id="overlay" class="fixed inset-0 z-40 bg-black/40 lg:hidden"></div>
 
     <!-- SIDEBAR -->
-    <aside id="sidebar"
-      class="w-64 bg-white dark:bg-darkCard shadow-lg flex flex-col border-r border-gray-200 dark:border-gray-800 fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 -translate-x-full lg:translate-x-0">
-      <div class="p-6 flex justify-between items-center">
-        <h1 class="text-xl font-bold bg-gradient-to-r from-primary to-secondary bg-clip-text text-transparent">
-          <i class="fa-solid fa-graduation-cap mr-2"></i>Co-Dash
-        </h1>
-        <button id="closeSidebarBtn" class="lg:hidden text-gray-500 hover:text-primary">
-          <i class="fa-solid fa-times"></i>
+    <aside id="sidebar" aria-label="Navigasi utama"
+      class="fixed inset-y-0 left-0 z-50 flex min-h-0 w-64 flex-none flex-col -translate-x-full lg:relative lg:h-full lg:translate-x-0">
+      <div class="flex items-center justify-between gap-2 px-4 pb-2 pt-5">
+        <div class="flex items-center gap-2.5">
+          <span class="logo-mark h-9 w-9" aria-hidden="true"><i class="fa-solid fa-graduation-cap"></i></span>
+          <span class="text-lg font-extrabold">Co-Dash</span>
+        </div>
+        <button id="closeSidebarBtn" type="button" class="icon-btn lg:hidden" aria-label="Tutup menu">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
       </div>
-      <nav class="flex-1 px-4 space-y-2 mt-4">
-        <button onclick="window.app.switchTab('dashboard')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left active-tab"
-          data-tab="dashboard">
-          <i class="fa-solid fa-chart-pie w-6"></i> Dashboard
-        </button>
-        <button onclick="window.app.switchTab('routines')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="routines">
-          <i class="fa-solid fa-calendar-check w-6"></i> Daily Routine
-        </button>
-        <button onclick="window.app.switchTab('tasks')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="tasks">
-          <i class="fa-solid fa-list-check w-6"></i> Tasks
-        </button>
-        <button onclick="window.app.switchTab('notes')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="notes">
-          <i class="fa-solid fa-book w-6"></i> Notes
-        </button>
-        <button onclick="window.app.switchTab('chat')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="chat">
-          <i class="fa-solid fa-robot w-6"></i> AI Assistant
-        </button>
-        <button onclick="window.app.switchTab('tools')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="tools">
-          <i class="fa-solid fa-toolbox w-6"></i> Tools
-        </button>
-        <button onclick="window.app.switchTab('settings')"
-          class="nav-btn w-full flex items-center p-3 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition text-left"
-          data-tab="settings">
-          <i class="fa-solid fa-sliders-h w-6"></i> Pengaturan
-        </button>
-      </nav>
-      <!-- <div class="p-4 border-t border-gray-100 dark:border-gray-800">
-          <button
-            onclick="window.auth.logout()"
-            class="w-full flex items-center p-3 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition"
-          >
-            <i class="fa-solid fa-right-from-bracket w-6"></i> Keluar
+
+      <span id="navIndicator" aria-hidden="true"></span>
+      <nav class="min-h-0 flex-1 overflow-y-auto px-3 pb-4" aria-label="Menu">
+        <p class="nav-group-label">Hari ini</p>
+        <div class="space-y-1">
+          <button type="button" onclick="window.app.switchTab('dashboard')" style="--drawer-i:0" class="nav-btn active-tab" data-tab="dashboard" aria-current="page">
+            <i class="fa-solid fa-chart-pie" aria-hidden="true"></i> Dashboard
           </button>
-        </div> -->
-      <div class="mt-auto p-4 border-t dark:border-gray-800">
-        <p class="text-[10px] uppercase tracking-widest text-gray-400 mb-3 font-bold">
-          Connect with Me
-        </p>
-        <div class="flex items-center gap-3">
-          <a href="https://linkedin.com/in/zidane-solahudin-573933345" target="_blank"
-            class="w-9 h-9 flex items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-900/20 text-blue-600 hover:bg-blue-600 hover:text-white transition">
-            <i class="fa-brands fa-linkedin-in"></i>
-          </a>
-          <a href="https://instagram.com/zdansln" target="_blank"
-            class="w-9 h-9 flex items-center justify-center rounded-xl bg-pink-50 dark:bg-pink-900/20 text-pink-600 hover:bg-pink-600 hover:text-white transition">
-            <i class="fa-brands fa-instagram"></i>
-          </a>
-          <a href="https://github.com/Hotaru-git3" target="_blank"
-            class="w-9 h-9 flex items-center justify-center rounded-xl bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-900 hover:text-white transition">
-            <i class="fa-brands fa-github"></i>
-          </a>
+          <button type="button" onclick="window.app.switchTab('routines')" style="--drawer-i:1" class="nav-btn" data-tab="routines">
+            <i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Rutinitas
+          </button>
+          <button type="button" onclick="window.app.switchTab('tasks')" style="--drawer-i:2" class="nav-btn" data-tab="tasks">
+            <i class="fa-solid fa-list-check" aria-hidden="true"></i> Tugas
+          </button>
+        </div>
+
+        <p class="nav-group-label">Belajar</p>
+        <div class="space-y-1">
+          <button type="button" onclick="window.app.switchTab('notes')" style="--drawer-i:3" class="nav-btn" data-tab="notes">
+            <i class="fa-solid fa-book" aria-hidden="true"></i> Catatan
+          </button>
+          <button type="button" onclick="window.app.switchTab('chat')" style="--drawer-i:4" class="nav-btn" data-tab="chat">
+            <i class="fa-solid fa-comments" aria-hidden="true"></i> Asisten AI
+          </button>
+          <button type="button" onclick="window.app.switchTab('tools')" style="--drawer-i:5" class="nav-btn" data-tab="tools">
+            <i class="fa-solid fa-toolbox" aria-hidden="true"></i> Alat
+          </button>
+        </div>
+      </nav>
+
+      <div class="border-t border-line px-3 py-3">
+        <button type="button" onclick="window.app.switchTab('settings')" style="--drawer-i:6" class="nav-btn" data-tab="settings">
+          <i class="fa-solid fa-sliders" aria-hidden="true"></i> Pengaturan
+        </button>
+        <div class="mt-2 flex items-center gap-3 px-3 py-2">
+          <div id="sidebarAvatar" class="avatar h-9 w-9 text-sm" aria-hidden="true"></div>
+          <div class="min-w-0 flex-1">
+            <p id="sidebarUserName" class="truncate text-sm font-bold">Memuat...</p>
+            <p id="sidebarUserEmail" class="truncate text-xs text-muted"></p>
+          </div>
+          <button type="button" onclick="window.auth.logout()" class="icon-btn" aria-label="Keluar" title="Keluar">
+            <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
     </aside>
 
-    <!-- MAIN CONTENT -->
-    <main class="flex-1 flex flex-col h-screen overflow-hidden relative">
-      <header
-        class="h-16 flex items-center justify-between px-6 glass-card card-animate backdrop-blur-xl border-b border-white/20 z-10">
-        <div class="flex items-center gap-4">
-          <button id="openSidebarBtn" class="lg:hidden text-gray-500 hover:text-primary">
-            <i class="fa-solid fa-bars text-xl"></i>
-          </button>
-          <div class="relative hidden sm:block">
-            <i class="fa-solid fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-            <input type="text" id="globalSearch" placeholder="Cari notes... (Tekan '/')"
-              class="pl-9 pr-4 py-2 bg-gray-100 dark:bg-gray-800 rounded-full text-sm focus:outline-none focus:ring-2 focus:ring-primary w-64" />
-          </div>
+    <!-- KONTEN -->
+    <main class="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <header class="app-header z-10 flex h-16 flex-none items-center gap-2 px-3 sm:gap-4 sm:px-6">
+        <button id="openSidebarBtn" type="button" aria-label="Buka menu" aria-controls="sidebar" aria-expanded="false"
+          class="btn-secondary !min-h-[44px] px-3 lg:hidden">
+          <i class="fa-solid fa-bars" aria-hidden="true"></i>
+          <span class="text-sm">Menu</span>
+        </button>
+
+        <div class="relative hidden min-w-0 flex-1 md:block md:max-w-md">
+          <label class="sr-only" for="globalSearch">Cari catatan</label>
+          <i class="fa-solid fa-magnifying-glass pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted" aria-hidden="true"></i>
+          <input type="search" id="globalSearch" placeholder="Cari catatan, tekan /" class="field !pl-9" />
         </div>
-        <div class="relative">
-          <button id="profileMenuBtn" class="focus:outline-none group flex items-center gap-2">
-            <div id="userAvatar"
-              class="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-semibold text-sm shadow-sm transition group-hover:ring-2 group-hover:ring-primary group-hover:ring-offset-2 dark:group-hover:ring-offset-darkBg">
-            </div>
-            <!-- Panah indikator -->
-            <i id="dropdownArrow"
-              class="fa-solid fa-chevron-down text-xs text-gray-400 transition-transform duration-200"></i>
+
+        <div class="relative ml-auto">
+          <button id="profileMenuBtn" type="button" aria-label="Menu profil" aria-haspopup="true" aria-expanded="false"
+            class="flex min-h-[44px] items-center gap-2 rounded-[11px] px-2 hover:bg-surface-2">
+            <span id="userAvatar" class="avatar h-9 w-9 text-sm" aria-hidden="true"></span>
+            <i id="dropdownArrow" class="fa-solid fa-chevron-down text-xs text-muted transition-transform duration-200" aria-hidden="true"></i>
           </button>
 
-          <!-- Garis bawah (hover line) -->
-          <div
-            class="absolute -bottom-1 left-1/2 transform -translate-x-1/2 w-0 h-0.5 bg-primary transition-all duration-300 group-hover:w-full">
-          </div>
-
-          <!-- Dropdown menu - clean minimalist -->
-          <div id="profileDropdown"
-            class="absolute right-0 mt-3 w-64 bg-white dark:bg-darkCard rounded-xl shadow-lg border border-gray-100 dark:border-gray-800 overflow-hidden z-20 hidden transition-all duration-200">
-            <!-- User info section -->
-            <div class="px-4 py-3 border-b border-gray-100 dark:border-gray-800">
-              <div class="flex items-center gap-3">
-                <div id="dropdownAvatar"
-                  class="w-10 h-10 rounded-full bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-semibold text-sm shadow-sm">
-                </div>
-                <div class="flex-1 min-w-0">
-                  <p class="text-sm font-semibold text-gray-800 dark:text-white truncate" id="dropdownUserName">
-                    Loading...</p>
-                  <p class="text-xs text-gray-500 dark:text-gray-400 truncate" id="dropdownUserEmail">user@example.com
-                  </p>
-                </div>
+          <div id="profileDropdown" class="absolute right-0 z-20 mt-2 hidden w-64 overflow-hidden">
+            <div class="flex items-center gap-3 border-b border-line px-4 py-3">
+              <div id="dropdownAvatar" class="avatar h-10 w-10 text-sm" aria-hidden="true"></div>
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-bold" id="dropdownUserName">Memuat...</p>
+                <p class="truncate text-xs text-muted" id="dropdownUserEmail"></p>
               </div>
             </div>
-
-            <!-- Menu items dengan efek slider -->
             <div class="py-1">
-              <button onclick="window.profileManager.showProfile()"
-                class="w-full text-left px-4 py-2.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200 flex items-center gap-3 group/profile">
-                <i
-                  class="fa-regular fa-user w-4 text-gray-400 group-hover/profile:text-primary transition-all duration-200 group-hover/profile:translate-x-0.5"></i>
-                <span class="group-hover/profile:translate-x-0.5 transition-all duration-200">Profile</span>
+              <button type="button" onclick="window.profileManager.showProfile()" class="dropdown-item">
+                <i class="fa-regular fa-user" aria-hidden="true"></i> Profil
               </button>
-              <button onclick="window.profileManager.showSettings()"
-                class="w-full text-left px-4 py-2.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-all duration-200 flex items-center gap-3 group/profile">
-                <i
-                  class="fa-solid fa-sliders-h w-4 text-gray-400 group-hover/profile:text-primary transition-all duration-200 group-hover/profile:translate-x-0.5"></i>
-                <span class="group-hover/profile:translate-x-0.5 transition-all duration-200">Pengaturan</span>
+              <button type="button" onclick="window.profileManager.showSettings()" class="dropdown-item">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i> Pengaturan
               </button>
             </div>
-
-            <!-- Divider + Logout -->
-            <div class="border-t border-gray-100 dark:border-gray-800 py-1">
-              <button onclick="window.auth.logout()"
-                class="w-full text-left px-4 py-2.5 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all duration-200 flex items-center gap-3 group/logout">
-                <i
-                  class="fa-solid fa-right-from-bracket w-4 text-red-500 transition-all duration-200 group-hover/logout:translate-x-0.5"></i>
-                <span class="transition-all duration-200 group-hover/logout:translate-x-0.5">Logout</span>
+            <div class="border-t border-line py-1">
+              <button type="button" onclick="window.auth.logout()" class="dropdown-item font-semibold text-danger">
+                <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i> Keluar
               </button>
             </div>
           </div>
         </div>
       </header>
 
-      <div class="flex-1 overflow-y-auto p-6 scroll-smooth" id="content-area">
-        <!-- DASHBOARD TAB -->
-        <section id="dashboard" class="tab-content block animate-fade-in">
-          <div class="flex flex-col md:flex-row justify-between md:items-end gap-4 mb-6">
+      <div class="min-h-0 flex-1 overscroll-contain" id="content-area" tabindex="-1">
+        <!-- MENU DASHBOARD -->
+        <section id="dashboard" class="tab-content mx-auto w-full max-w-5xl animate-fade-in">
+          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p id="dateDisplay" class="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Memuat tanggal...
-              </p>
-              <h2 id="welcomeText" class="text-2xl font-bold">
-                Welcome Back!
-              </h2>
+              <p id="dateDisplay" class="text-sm font-medium text-muted">Memuat tanggal...</p>
+              <h2 id="welcomeText" class="mt-0.5 text-2xl font-extrabold tracking-tight">Halo</h2>
             </div>
-            <div id="weatherDisplay" class="text-right">
-              <span class="animate-pulse text-xs text-gray-400">Memeriksa cuaca...</span>
+            <div id="weatherDisplay" class="sm:text-right">
+              <span class="text-xs text-muted">Memeriksa cuaca...</span>
             </div>
           </div>
 
-          <div id="routineWidget" class="mb-8"></div>
-          <div id="studyWidget" class="mb-8"></div>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-            <div class="glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-              <div class="flex justify-between items-center">
-                <div>
-                  <p class="text-sm text-gray-500">Tugas Nunggak</p>
-                  <h3 class="text-3xl font-bold text-red-500" id="stat-pending-tasks">
-                    0
-                  </h3>
-                </div>
-                <div class="p-4 bg-red-100 dark:bg-red-900/30 text-red-500 rounded-xl">
-                  <i class="fa-solid fa-clock"></i>
-                </div>
+          <div class="space-y-4 lg:space-y-5">
+            <div class="card grid grid-cols-3 divide-x divide-line" aria-label="Ringkasan">
+              <div class="min-w-0 p-3 sm:p-5">
+                <p class="min-h-[32px] text-xs font-semibold leading-tight text-muted sm:min-h-[20px] sm:text-sm">Tugas nunggak</p>
+                <p class="stat-value mt-1 text-danger" id="stat-pending-tasks">0</p>
+                <p class="mt-0.5 hidden text-xs text-muted sm:block">Belum selesai</p>
+              </div>
+              <div class="min-w-0 p-3 sm:p-5">
+                <p class="min-h-[32px] text-xs font-semibold leading-tight text-muted sm:min-h-[20px] sm:text-sm">Total catatan</p>
+                <p class="stat-value mt-1" id="stat-total-notes">0</p>
+                <p class="mt-0.5 hidden text-xs text-muted sm:block">Catatan kuliah</p>
+              </div>
+              <div class="min-w-0 p-3 sm:p-5">
+                <p class="min-h-[32px] text-xs font-semibold leading-tight text-muted sm:min-h-[20px] sm:text-sm">Tugas selesai</p>
+                <p class="stat-value mt-1 text-primary" id="stat-done-tasks">0</p>
+                <p class="mt-0.5 hidden text-xs text-muted sm:block">Sudah tuntas</p>
               </div>
             </div>
-            <div class="glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-              <div class="flex justify-between items-center">
-                <div>
-                  <p class="text-sm text-gray-500">Total Notes</p>
-                  <h3 class="text-3xl font-bold text-primary" id="stat-total-notes">
-                    0
-                  </h3>
-                </div>
-                <div class="p-4 bg-indigo-100 dark:bg-indigo-900/30 text-primary rounded-xl">
-                  <i class="fa-solid fa-book"></i>
-                </div>
-              </div>
-            </div>
-            <div class="glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-              <div class="flex justify-between items-center">
-                <div>
-                  <p class="text-sm text-gray-500">Tugas Selesai</p>
-                  <h3 class="text-3xl font-bold text-green-500" id="stat-done-tasks">
-                    0
-                  </h3>
-                </div>
-                <div class="p-4 bg-green-100 dark:bg-green-900/30 text-green-500 rounded-xl">
-                  <i class="fa-solid fa-check-double"></i>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-            <div class="glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-              <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
-                <i class="fa-solid fa-chart-pie text-primary"></i>
-                <span class="text-gradient">Task Progress</span>
-              </h3>
-              <div class="relative w-full max-w-[280px] md:max-w-[220px] lg:max-w-[200px] mx-auto aspect-square">
-                <div id="taskChart"></div>
-              </div>
-            </div>
-            <div class="lg:col-span-2 glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-              <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
-                <i class="fa-solid fa-fire text-orange-500"></i>
-                <span class="text-gradient">Up Next / Deadline Mepet</span>
-              </h3>
-              <ul id="upNextList" class="space-y-3"></ul>
-            </div>
-          </div>
 
+            <div class="card p-5">
+              <div class="mb-3 flex items-center justify-between gap-3">
+                <h3 class="min-w-0 font-bold">Deadline terdekat</h3>
+                <button type="button" onclick="window.app.switchTab('tasks')"
+                  class="min-h-[44px] shrink-0 whitespace-nowrap px-2 text-sm font-semibold text-primary hover:underline">Lihat tugas</button>
+              </div>
+              <ul id="upNextList" class="space-y-2"></ul>
+            </div>
 
+            <div id="routineWidget" class="min-w-0"></div>
 
-          <div class="glass-card card-animate p-6 rounded-2xl border-gray-100 dark:border-gray-800">
-            <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
-              <i class="fa-brands fa-github text-primary"></i>
-              <span class="text-gradient">Activity Heatmap (Last 30 Days)</span>
-            </h3>
-            <div id="heatmapGrid" class="flex flex-wrap gap-1.5"></div>
-            <div class="text-xs text-gray-500 flex items-center gap-2 mt-3">
-              <span>Less</span>
-              <div class="w-3 h-3 bg-gray-200 dark:bg-gray-700 rounded-sm"></div>
-              <div class="w-3 h-3 bg-indigo-300 dark:bg-indigo-900/60 rounded-sm"></div>
-              <div class="w-3 h-3 bg-indigo-400 dark:bg-indigo-700 rounded-sm"></div>
-              <div class="w-3 h-3 bg-indigo-600 dark:bg-indigo-500 rounded-sm"></div>
-              <span>More</span>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
+              <div class="card flex h-full flex-col p-5">
+                <div class="mb-3 flex items-center justify-between gap-3">
+                  <h3 class="min-w-0 font-bold">Progres tugas</h3>
+                  <button type="button" onclick="window.app.switchTab('tasks')"
+                    class="min-h-[44px] shrink-0 whitespace-nowrap px-2 text-sm font-semibold text-primary hover:underline">Lihat tugas</button>
+                </div>
+                <div id="taskChart" class="flex flex-1 flex-col justify-evenly gap-2"></div>
+              </div>
+              <div id="studyWidget" class="h-full min-w-0"></div>
+            </div>
+
+            <div class="card p-5">
+              <h3 class="mb-2 font-bold">Aktivitas 30 hari terakhir</h3>
+              <p class="mb-3 text-xs text-muted">Ketuk kotak untuk lihat jumlah aktivitas per hari.</p>
+              <div id="heatmapGrid"></div>
+              <div class="mt-3 flex items-center gap-1.5 text-xs text-muted" aria-hidden="true">
+                <span>Sedikit</span>
+                <span class="heat-0 h-3.5 w-3.5 rounded"></span>
+                <span class="heat-1 h-3.5 w-3.5 rounded"></span>
+                <span class="heat-2 h-3.5 w-3.5 rounded"></span>
+                <span class="heat-3 h-3.5 w-3.5 rounded"></span>
+                <span>Banyak</span>
+              </div>
             </div>
           </div>
         </section>
 
-
-        <!-- ROUTINES TAB -->
-        <!-- ROUTINES TAB -->
-        <section id="routines" class="tab-content hidden animate-fade-in">
-          <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-6">
-            <h2 class="text-2xl font-bold"><span class="text-gradient px-2">Daily Routine</span>📋</h2>
-            <button onclick="window.routineManager.openAddModal()"
-              class="btn-primary glow px-4 py-2 rounded-lg text-white transition flex items-center justify-center gap-2 w-full sm:w-auto">
-              <i class="fa-solid fa-plus"></i> Tambah Rutinitas
+        <!-- MENU RUTINITAS -->
+        <section id="routines" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 class="text-2xl font-extrabold tracking-tight">Rutinitas</h2>
+              <p class="mt-0.5 text-sm text-muted">Jadwal harianmu, centang yang sudah jalan hari ini.</p>
+            </div>
+            <button type="button" id="addRoutineBtn" onclick="window.routineManager.openAddModal()" class="btn-primary w-full sm:w-auto">
+              <i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah rutinitas
             </button>
           </div>
           <div id="routinesContainer"></div>
         </section>
 
-        <!-- TASKS TAB -->
-        <section id="tasks" class="tab-content hidden animate-fade-in">
-          <h2 class="text-2xl font-bold mb-6"><span class="text-gradient px-2">Task Tracker</span>📝</h2>
-          <div class="bg-white dark:bg-darkCard rounded-2xl p-6 shadow-sm border border-gray-100 dark:border-gray-800">
-            <form id="taskForm" class="flex flex-col md:flex-row gap-4 mb-6">
-              <input type="text" id="taskInput" placeholder="Tugas apa nih?" required
-                class="flex-1 px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary" />
-              <input type="date" id="taskDeadline" required
-                class="px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary" />
-              <select id="taskPriority"
-                class="px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary">
-                <option value="high">🔴 High Priority</option>
-                <option value="medium" selected>🟡 Medium Priority</option>
-                <option value="low">🟢 Low Priority</option>
-              </select>
-              <button type="submit" class="bg-primary hover:bg-indigo-600 text-white px-6 py-2 rounded-lg transition">
-                <i class="fa-solid fa-plus"></i> Add
+        <!-- MENU TUGAS -->
+        <section id="tasks" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5">
+            <h2 class="text-2xl font-extrabold tracking-tight">Tugas</h2>
+            <p class="mt-0.5 text-sm text-muted">Catat deadline kuliah, urutkan prioritasnya.</p>
+          </div>
+          <div class="card p-4 sm:p-5">
+            <form id="taskForm" class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_170px_160px_auto] md:items-end">
+              <div>
+                <label class="label" for="taskInput">Tugas</label>
+                <input type="text" id="taskInput" placeholder="Tugas apa nih?" required class="field" />
+              </div>
+              <div>
+                <label class="label" for="taskDeadline">Deadline</label>
+                <input type="date" id="taskDeadline" required class="field" />
+              </div>
+              <div>
+                <label class="label" for="taskPriority">Prioritas</label>
+                <select id="taskPriority" class="field">
+                  <option value="high">Tinggi</option>
+                  <option value="medium" selected>Sedang</option>
+                  <option value="low">Rendah</option>
+                </select>
+              </div>
+              <button type="submit" class="btn-primary">
+                <i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah
               </button>
             </form>
-            <div class="flex gap-4 mb-4 text-sm">
-              <button id="filterAll" class="text-primary font-semibold" onclick="window.taskManager.setFilter('all')">
-                Semua
-              </button>
-              <button id="filterPending" class="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                onclick="window.taskManager.setFilter('pending')">
-                Belum
-              </button>
-              <button id="filterDone" class="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                onclick="window.taskManager.setFilter('done')">
-                Selesai
-              </button>
+            <div class="mb-4 mt-5 flex flex-wrap gap-2" role="group" aria-label="Filter tugas">
+              <button type="button" id="filterAll" class="filter-btn" aria-pressed="true" onclick="window.taskManager.setFilter('all')">Semua</button>
+              <button type="button" id="filterPending" class="filter-btn" aria-pressed="false" onclick="window.taskManager.setFilter('pending')">Belum selesai</button>
+              <button type="button" id="filterDone" class="filter-btn" aria-pressed="false" onclick="window.taskManager.setFilter('done')">Selesai</button>
             </div>
-            <ul id="taskList" class="space-y-3"></ul>
+            <ul id="taskList" class="space-y-2"></ul>
           </div>
         </section>
 
-        <!-- NOTES TAB -->
-        <section id="notes" class="tab-content hidden animate-fade-in">
-          <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-3 mb-6">
-            <h2 class="text-2xl font-bold"><span class="text-gradient px-2">Notes Kuliah</span>📚</h2>
-            <button onclick="window.noteManager.openModal()"
-              class="btn-primary glow px-4 py-2 rounded-lg text-white transition flex items-center justify-center gap-2 w-full sm:w-auto">
-              <i class="fa-solid fa-plus"></i> Buat Note
+        <!-- MENU CATATAN -->
+        <section id="notes" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 class="text-2xl font-extrabold tracking-tight">Catatan kuliah</h2>
+              <p class="mt-0.5 text-sm text-muted"><span class="md:hidden">Cari lewat kolom pencarian di bawah ini.</span><span class="hidden md:inline">Cari lewat kolom pencarian di atas, tekan / dari mana saja.</span></p>
+            </div>
+            <button type="button" id="addNoteBtn" onclick="window.noteManager.openModal()" class="btn-primary w-full sm:w-auto">
+              <i class="fa-solid fa-plus" aria-hidden="true"></i> Buat catatan
             </button>
           </div>
-          <div id="notesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+          <div class="relative mb-4 md:hidden">
+            <label class="sr-only" for="notesSearchMobile">Cari catatan</label>
+            <i class="fa-solid fa-magnifying-glass pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted" aria-hidden="true"></i>
+            <input type="search" id="notesSearchMobile" placeholder="Cari catatan..." class="field !pl-9" />
+          </div>
+          <div id="notesGrid" class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"></div>
         </section>
 
-        <!-- CHAT TAB -->
-        <section id="chat" class="tab-content hidden h-full flex flex-col animate-fade-in">
-          <div
-            class="bg-white dark:bg-darkCard rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 flex flex-col h-[calc(100vh-140px)]">
-            <div class="p-4 border-b dark:border-gray-800 flex justify-between items-center">
+        <!-- MENU ASISTEN AI -->
+        <section id="chat" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="card chat-panel flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
               <div class="flex items-center gap-3">
-                <div
-                  class="w-10 h-10 rounded-full bg-gradient-to-tr from-primary to-secondary flex items-center justify-center text-white">
-                  <i class="fa-solid fa-robot"></i>
-                </div>
+                <span class="logo-mark h-10 w-10" aria-hidden="true"><i class="fa-solid fa-comments"></i></span>
                 <div>
-                  <h2 class="font-bold text-gradient">AI Assistant</h2>
-                  <span class="text-[10px] text-green-500 flex items-center gap-1">
-                    <span class="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></span>
-                    Online
-                  </span>
+                  <h2 class="font-bold leading-tight">Asisten AI</h2>
+                  <p class="flex items-center gap-1.5 text-xs font-medium text-muted">
+                    <span class="status-dot" aria-hidden="true"></span> Online
+                  </p>
                 </div>
               </div>
-              <button onclick="window.chatManager.clearHistory()"
-                class="text-gray-400 hover:text-red-500 p-2 rounded-lg transition" title="Bersihkan History Chat">
-                <i class="fa-solid fa-broom"></i>
+              <button type="button" onclick="window.chatManager.clearHistory()" class="btn-secondary px-3 text-sm" title="Bersihkan riwayat chat">
+                <i class="fa-solid fa-broom" aria-hidden="true"></i>
+                <span class="hidden sm:inline">Bersihkan</span>
               </button>
             </div>
-            <div id="chatBox" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
-            <div class="p-3 border-t dark:border-gray-800 bg-gray-50 dark:bg-darkCard rounded-b-2xl">
-              <div id="imagePreviewContainer" class="hidden mb-2 relative inline-block">
-                <img id="imagePreview" class="h-10 rounded-md hidden" />
-                <button id="removeImageBtn"
-                  class="hidden absolute -top-2 -right-2 bg-red-500 text-white w-5 h-5 rounded-full text-xs">
-                  ✕
+            <div id="chatBox" class="flex-1 overflow-y-auto p-4 sm:p-5" aria-live="polite"></div>
+            <div class="border-t border-line bg-surface p-3 sm:p-4">
+              <div id="imagePreviewContainer" class="relative mb-2 hidden">
+                <img id="imagePreview" class="hidden h-12 rounded-[11px] border border-line object-cover" alt="Pratinjau lampiran" />
+                <button type="button" id="removeImageBtn" aria-label="Hapus lampiran"
+                  class="absolute -right-2 -top-2 hidden h-7 w-7 items-center justify-center rounded-full bg-danger text-xs font-bold text-on-danger">
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                 </button>
               </div>
-              <form id="chatForm" class="flex gap-2 items-center">
-                <input type="file" id="fileInput" accept="image/*,application/pdf,text/plain" class="hidden" />
-                <label for="fileInput"
-                  class="w-9 h-9 rounded-full bg-white dark:bg-gray-800 flex items-center justify-center cursor-pointer shadow-sm border border-gray-200 dark:border-gray-700 hover:text-primary transition">
-                  <i class="fa-solid fa-paperclip text-gray-500 text-sm"></i>
+              <form id="chatForm" class="flex items-center gap-2">
+                <input type="file" id="fileInput" accept="image/*,text/plain" class="sr-only" />
+                <label for="fileInput" aria-label="Lampirkan file" title="Lampirkan file"
+                  class="icon-btn border border-line-strong bg-surface">
+                  <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
                 </label>
-                <input type="text" id="chatInput" placeholder="Tanya AI..."
-                  class="flex-1 px-4 py-2 bg-white dark:bg-gray-800 rounded-full focus:outline-none focus:ring-2 focus:ring-primary border border-gray-200 dark:border-gray-700 text-sm"
-                  required />
-                <button type="submit"
-                  class="btn-primary glow w-9 h-9 rounded-full hover:bg-indigo-600 transition flex items-center justify-center">
-                  <i class="fa-solid fa-paper-plane text-sm"></i>
+                <label class="sr-only" for="chatInput">Pesan untuk asisten AI</label>
+                <input type="text" id="chatInput" placeholder="Tanya materi kuliah..." class="field flex-1" required />
+                <button type="submit" aria-label="Kirim pesan" class="btn-primary !px-3.5">
+                  <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
                 </button>
               </form>
             </div>
           </div>
         </section>
 
-        <!-- TOOLS TAB -->
-        <section id="tools" class="tab-content hidden animate-fade-in">
-          <h2 class="text-2xl font-bold mb-6"><span class="text-gradient px-2">Quick Tools</span>🛠️</h2>
+        <!-- MENU ALAT -->
+        <section id="tools" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5">
+            <h2 class="text-2xl font-extrabold tracking-tight">Alat fokus</h2>
+            <p class="mt-0.5 text-sm text-muted">Pomodoro, musik belajar, dan kata bahasa Jepang hari ini.</p>
+          </div>
 
-          <!-- Grid untuk 2 card (Pomodoro + Word of the Day) -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-            <!-- Pomodoro Timer Card -->
-            <div
-              class="bg-white dark:bg-darkCard rounded-2xl shadow-sm border border-gray-100 dark:border-gray-800 p-6">
-              <div class="text-center">
-                <h3 class="font-bold text-xl mb-1">🍅 Pomodoro Timer</h3>
-                <p class="text-gray-500 text-sm mb-5">Fokus 25 menit, istirahat 5 menit</p>
-                <div class="text-6xl font-bold mb-6 font-mono text-primary tracking-wider" id="pomodoroDisplay">25:00
-                </div>
-                <div class="flex justify-center gap-3 mb-6">
-                  <button id="pomodoroStart"
-                    class="bg-primary hover:bg-indigo-600 text-white px-6 py-2.5 rounded-xl transition font-medium flex items-center gap-2">
-                    <i class="fa-solid fa-play text-sm"></i> Start
-                  </button>
-                  <button id="pomodoroReset"
-                    class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 px-6 py-2.5 rounded-xl transition font-medium flex items-center gap-2">
-                    <i class="fa-solid fa-rotate-right text-sm"></i> Reset
-                  </button>
-                  <button id="stopAlarmBtn"
-                    class="hidden bg-red-500 hover:bg-red-600 text-white px-5 py-2.5 rounded-xl transition font-medium flex items-center gap-2">
-                    <i class="fa-solid fa-bell-slash text-sm"></i> Stop
-                  </button>
-                </div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
+            <div class="card min-w-0 p-5 sm:p-6">
+              <h3 class="font-bold">Pomodoro</h3>
+              <p class="mt-0.5 text-sm text-muted">Fokus 25 menit, istirahat 5 menit.</p>
+              <p class="timer-display my-5 text-center text-6xl font-bold" id="pomodoroDisplay">25:00</p>
+              <div class="flex flex-wrap justify-center gap-2">
+                <button type="button" id="pomodoroStart" class="btn-primary px-6">
+                  <i class="fa-solid fa-play" aria-hidden="true"></i> Mulai
+                </button>
+                <button type="button" id="pomodoroReset" class="btn-secondary px-6">
+                  <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reset
+                </button>
+                <button type="button" id="stopAlarmBtn" class="btn-danger hidden px-5">
+                  <i class="fa-solid fa-bell-slash" aria-hidden="true"></i> Matikan alarm
+                </button>
               </div>
-              <div class="border-t border-gray-200 dark:border-gray-700 pt-5 mt-1">
-                <p class="text-xs font-bold text-primary uppercase tracking-widest mb-3 text-center">
-                  <i class="fa-solid fa-music mr-1"></i> Study Music
-                </p>
-                <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:justify-center gap-2 mb-4">
-                  <button onclick="window.music.play('lofi')"
-                    class="music-btn px-3 py-2 rounded-xl text-xs sm:text-sm bg-indigo-50 dark:bg-indigo-900/30 text-primary hover:bg-indigo-100 dark:hover:bg-indigo-800/50 transition font-medium flex items-center justify-center gap-1.5">
-                    <i class="fa-solid fa-headphones"></i> Lo-Fi
+
+              <div class="mt-6 border-t border-line pt-5">
+                <h4 class="mb-3 text-sm font-bold">Musik belajar</h4>
+                <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+                  <button type="button" onclick="window.music.play('lofi')" class="music-btn">
+                    <i class="fa-solid fa-headphones" aria-hidden="true"></i> Lo-Fi
                   </button>
-                  <button onclick="window.music.play('classical')"
-                    class="music-btn px-3 py-2 rounded-xl text-xs sm:text-sm bg-indigo-50 dark:bg-indigo-900/30 text-primary hover:bg-indigo-100 dark:hover:bg-indigo-800/50 transition font-medium flex items-center justify-center gap-1.5">
-                    <i class="fa-solid fa-music"></i> Classical
+                  <button type="button" onclick="window.music.play('classical')" class="music-btn">
+                    <i class="fa-solid fa-music" aria-hidden="true"></i> Klasik
                   </button>
-                  <button onclick="window.music.play('ambient')"
-                    class="music-btn px-3 py-2 rounded-xl text-xs sm:text-sm bg-indigo-50 dark:bg-indigo-900/30 text-primary hover:bg-indigo-100 dark:hover:bg-indigo-800/50 transition font-medium flex items-center justify-center gap-1.5">
-                    <i class="fa-solid fa-cloud-moon"></i> Ambient
+                  <button type="button" onclick="window.music.play('ambient')" class="music-btn">
+                    <i class="fa-solid fa-cloud-moon" aria-hidden="true"></i> Ambient
                   </button>
-                  <button onclick="window.music.play('nature')"
-                    class="music-btn px-3 py-2 rounded-xl text-xs sm:text-sm bg-indigo-50 dark:bg-indigo-900/30 text-primary hover:bg-indigo-100 dark:hover:bg-indigo-800/50 transition font-medium flex items-center justify-center gap-1.5">
-                    <i class="fa-solid fa-tree"></i> Nature
+                  <button type="button" onclick="window.music.play('nature')" class="music-btn">
+                    <i class="fa-solid fa-tree" aria-hidden="true"></i> Alam
                   </button>
                 </div>
-                <div class="bg-gray-100 dark:bg-gray-800/50 rounded-xl p-3">
+                <div class="mt-3 rounded-[11px] bg-surface-2 p-3">
                   <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 flex-1 min-w-0">
-                      <div
-                        class="w-8 h-8 rounded-full bg-primary/20 dark:bg-primary/30 flex items-center justify-center flex-shrink-0">
-                        <i id="musicIcon" class="fa-solid fa-headphones text-primary text-sm"></i>
-                      </div>
-                      <span id="currentMusicLabel" class="text-xs text-gray-600 dark:text-gray-400 truncate">Belum ada
-                        musik diputar</span>
+                    <div class="flex min-w-0 flex-1 items-center gap-2">
+                      <span class="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-accent-soft text-primary" aria-hidden="true">
+                        <i id="musicIcon" class="fa-solid fa-headphones text-sm"></i>
+                      </span>
+                      <span id="currentMusicLabel" class="truncate text-sm text-muted">Belum ada musik diputar</span>
                     </div>
-                    <div class="flex gap-1 flex-shrink-0">
-                      <button id="musicPlayPauseBtn" onclick="window.music.togglePlayPause()"
-                        class="hidden w-8 h-8 rounded-full btn-primary glow hover:bg-indigo-600 transition items-center justify-center">
-                        <i class="fa-solid fa-play text-xs"></i>
+                    <div class="flex flex-none gap-1">
+                      <button type="button" id="musicPlayPauseBtn" onclick="window.music.togglePlayPause()"
+                        aria-label="Putar atau jeda musik" class="btn-primary hidden !min-h-[44px] !px-3.5">
+                        <i class="fa-solid fa-play text-xs" aria-hidden="true"></i>
                       </button>
-                      <button id="musicStopBtn" onclick="window.music.stop()"
-                        class="hidden w-8 h-8 rounded-full bg-red-500 text-white hover:bg-red-600 transition items-center justify-center">
-                        <i class="fa-solid fa-stop text-xs"></i>
+                      <button type="button" id="musicStopBtn" onclick="window.music.stop()"
+                        aria-label="Berhenti memutar musik" class="btn-danger hidden !min-h-[44px] !px-3.5">
+                        <i class="fa-solid fa-stop text-xs" aria-hidden="true"></i>
                       </button>
                     </div>
                   </div>
-                  <div id="volumeControl" class="hidden mt-2">
-                    <input type="range" id="volumeSlider" min="0" max="100" value="50"
-                      class="w-full h-1 bg-gray-300 dark:bg-gray-600 rounded-lg appearance-none cursor-pointer" />
+                  <div id="volumeControl" class="hidden">
+                    <label class="label mt-2" for="volumeSlider">Volume</label>
+                    <input type="range" id="volumeSlider" min="0" max="100" value="50" class="w-full" />
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Word of the Day Card -->
-            <div
-              class="glass-card p-6 rounded-2xl border-gray-100 dark:border-gray-800 text-center flex flex-col justify-center">
-              <div
-                class="w-14 h-14 bg-gradient-to-br from-primary to-secondary rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-md">
-                <i class="fa-solid fa-language text-white text-xl"></i>
+            <div class="card flex min-w-0 flex-col p-5 text-center sm:p-6">
+              <div class="flex flex-1 flex-col items-center justify-center py-6">
+                <p class="text-sm font-bold text-primary">Kata hari ini</p>
+                <h3 id="jpKanji" class="mt-3 text-5xl font-extrabold leading-tight">勉強</h3>
+                <p id="jpRomaji" class="mt-2 text-sm text-muted">(benkyou) - belajar</p>
+                <p class="mx-auto mt-4 max-w-xs text-sm text-muted">Satu kata per hari, nempel pelan-pelan.</p>
               </div>
-              <p class="text-xs font-bold text-primary uppercase tracking-widest mb-2">📖 Word of the Day</p>
-              <h3 id="jpKanji" class="text-4xl font-bold mb-2 text-gray-800 dark:text-white">勉強</h3>
-              <p id="jpRomaji" class="text-sm text-gray-500 dark:text-gray-400 mb-4">(Benkyou) - Belajar</p>
-              <div class="h-px w-12 bg-primary mx-auto rounded-full mb-4"></div>
-              <p class="text-xs italic text-gray-400 mb-4">"Semangat nugasnya,"</p>
-              <div class="mt-2 pt-3 border-t border-gray-100 dark:border-gray-800 flex justify-center gap-6">
-                <div class="text-center">
-                  <p class="text-xl font-bold text-primary" id="streakCount">0</p>
-                  <p class="text-[10px] text-gray-400 mt-0.5">Streak</p>
+              <div class="grid grid-cols-2 divide-x divide-line border-t border-line pt-4">
+                <div>
+                  <p class="stat-value text-primary" id="streakCount">0</p>
+                  <p class="mt-0.5 text-xs font-medium text-muted">Hari beruntun aktif</p>
                 </div>
-                <div class="text-center">
-                  <p class="text-xl font-bold text-green-500" id="todayTasksDone">0</p>
-                  <p class="text-[10px] text-gray-400 mt-0.5">Selesai Hari Ini</p>
+                <div>
+                  <p class="stat-value" id="todayTasksDone">0</p>
+                  <p class="mt-0.5 text-xs font-medium text-muted">Tugas selesai hari ini</p>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- 🔥 Weekly Focus Chart - Full Width di bawah grid -->
           <div id="weeklyFocusChart"></div>
         </section>
 
-        <section id="settings" class="tab-content hidden animate-fade-in">
-          <div class="mb-6">
-            <h2 class="text-2xl font-bold tracking-tight">⚙️<span class="text-gradient pl-2">Pengaturan</span></h2>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">Atur preferensi aplikasi dan akun Anda</p>
+        <!-- MENU PENGATURAN -->
+        <section id="settings" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5">
+            <h2 class="text-2xl font-extrabold tracking-tight">Pengaturan</h2>
+            <p class="mt-0.5 text-sm text-muted">Akun, tampilan, notifikasi, dan data kamu.</p>
           </div>
           <div id="settingsContainer"></div>
         </section>
       </div>
+
+      <!-- NAVIGASI BAWAH MOBILE -->
+      <nav class="bottom-nav" aria-label="Menu utama">
+        <button type="button" onclick="window.app.switchTab('dashboard')" class="bottom-nav-btn active-tab" data-tab="dashboard" aria-current="page">
+          <i class="fa-solid fa-chart-pie" aria-hidden="true"></i> Dashboard
+        </button>
+        <button type="button" onclick="window.app.switchTab('routines')" class="bottom-nav-btn" data-tab="routines">
+          <i class="fa-solid fa-calendar-check" aria-hidden="true"></i> Rutinitas
+        </button>
+        <button type="button" onclick="window.app.switchTab('tasks')" class="bottom-nav-btn" data-tab="tasks">
+          <i class="fa-solid fa-list-check" aria-hidden="true"></i> Tugas
+        </button>
+        <button type="button" onclick="window.app.switchTab('notes')" class="bottom-nav-btn" data-tab="notes">
+          <i class="fa-solid fa-book" aria-hidden="true"></i> Catatan
+        </button>
+        <button type="button" onclick="window.app.switchTab('tools')" class="bottom-nav-btn" data-tab="tools">
+          <i class="fa-solid fa-toolbox" aria-hidden="true"></i> Alat
+        </button>
+      </nav>
     </main>
 
-    <!-- MODALS -->
-    <div id="noteModal"
-      class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center z-[100] p-4">
-      <div class="bg-white dark:bg-darkCard w-full max-w-lg rounded-2xl p-5 md:p-8 shadow-2xl animate-fade-in-up">
-        <h3 class="text-xl font-bold mb-4 flex items-center gap-2">
-          <i class="fa-solid fa-pen-to-square text-primary"></i> Buat Catatan
-        </h3>
+    <!-- MODAL CATATAN -->
+    <div id="noteModal" class="modal-backdrop fixed inset-0 z-[100] hidden items-center justify-center p-4"
+      role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+      <div class="modal-panel w-full max-w-lg p-5 animate-fade-in sm:p-6">
+        <h3 id="noteModalTitle" class="mb-4 text-lg font-bold">Buat catatan</h3>
         <form id="noteForm" class="space-y-4">
           <input type="hidden" id="noteId" />
-          <input type="text" id="noteTitle" placeholder="Judul Materi..."
-            class="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 focus:ring-2 focus:ring-primary outline-none transition-all"
-            required />
-
-          <input type="text" id="noteTag" placeholder="Tag (misal: Basis Data)"
-            class="w-full px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg border border-gray-100 dark:border-gray-700 text-sm outline-none" />
-
-          <textarea id="noteContent" rows="6" placeholder="Isi catatan lo di sini..."
-            class="w-full px-4 py-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 focus:ring-2 focus:ring-primary outline-none resize-none"
-            required></textarea>
-
-          <div class="flex gap-3 pt-2">
-            <button type="button" onclick="window.noteManager.closeModal()"
-              class="flex-1 px-4 py-3 text-gray-500 bg-gray-100 dark:bg-gray-800 dark:text-gray-400 rounded-xl hover:bg-gray-200 transition font-medium">
-              Batal
-            </button>
-            <button type="submit" class="flex-1 btn-primary glow px-4 py-3 rounded-xl font-bold">
-              Simpan
-            </button>
+          <div>
+            <label class="label" for="noteTitle">Judul materi</label>
+            <input type="text" id="noteTitle" placeholder="Misalnya: Subnetting dan VLSM" class="field" required />
+          </div>
+          <div>
+            <label class="label" for="noteTag">Tag</label>
+            <input type="text" id="noteTag" placeholder="Misalnya: Jaringan" class="field" />
+          </div>
+          <div>
+            <label class="label" for="noteContent">Isi catatan</label>
+            <textarea id="noteContent" rows="6" placeholder="Tulis catatanmu di sini..." class="field resize-none" required></textarea>
+          </div>
+          <div class="flex gap-3 pt-1">
+            <button type="button" onclick="window.noteManager.closeModal()" class="btn-secondary flex-1">Batal</button>
+            <button type="submit" class="btn-primary flex-1">Simpan</button>
           </div>
         </form>
       </div>
     </div>
 
-    <!-- ROUTINE MODAL (Baru dengan Hari, Jam Mulai-Selesai) -->
-    <div id="routineModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center z-[70]">
-      <div class="bg-white dark:bg-darkCard w-full max-w-md rounded-2xl p-6 shadow-2xl">
-        <h3 class="text-xl font-bold mb-4 flex items-center gap-2">
-          <i class="fa-solid fa-calendar-plus text-primary"></i> Tambah
-          Rutinitas
-        </h3>
+    <!-- MODAL RUTINITAS -->
+    <div id="routineModal" class="modal-backdrop fixed inset-0 z-[70] hidden items-center justify-center p-4"
+      role="dialog" aria-modal="true" aria-labelledby="routineModalTitle">
+      <div class="modal-panel w-full max-w-md p-5 animate-fade-in sm:p-6">
+        <h3 id="routineModalTitle" class="mb-4 text-lg font-bold">Tambah rutinitas</h3>
         <form id="routineForm">
-          <!-- Hari -->
-          <div class="mb-4">
-            <label class="block text-sm font-medium mb-2">Hari <span class="text-red-500">*</span></label>
-            <div class="grid grid-cols-7 gap-2">
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="senin" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Sen</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="selasa" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Sel</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="rabu" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Rab</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="kamis" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Kam</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="jumat" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Jum</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="sabtu" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Sab</span>
-              </label>
-              <label
-                class="flex flex-col items-center p-2 rounded-lg border border-gray-200 dark:border-gray-700 cursor-pointer transition hover:bg-gray-50 dark:hover:bg-gray-700">
-                <input type="checkbox" name="day" value="minggu" class="day-checkbox hidden" />
-                <span class="text-xs font-medium">Min</span>
-              </label>
+          <fieldset class="mb-4">
+            <legend class="label">Hari</legend>
+            <div class="grid grid-cols-4 gap-1.5 min-[380px]:grid-cols-7">
+              <label class="day-option"><input type="checkbox" name="day" value="senin" class="day-checkbox sr-only" /><span>Sen</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="selasa" class="day-checkbox sr-only" /><span>Sel</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="rabu" class="day-checkbox sr-only" /><span>Rab</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="kamis" class="day-checkbox sr-only" /><span>Kam</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="jumat" class="day-checkbox sr-only" /><span>Jum</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="sabtu" class="day-checkbox sr-only" /><span>Sab</span></label>
+              <label class="day-option"><input type="checkbox" name="day" value="minggu" class="day-checkbox sr-only" /><span>Min</span></label>
             </div>
-            <p class="text-[10px] text-gray-400 mt-2">
-              Kosongkan jika rutin setiap hari
-            </p>
-          </div>
+            <p class="mt-2 text-xs text-muted">Kosongkan kalau rutinitasnya jalan setiap hari.</p>
+          </fieldset>
 
-          <!-- Icon -->
           <div class="mb-4">
-            <label class="block text-sm font-medium mb-1">Icon</label>
-            <div class="flex gap-2 flex-wrap mb-2">
-              <button type="button" data-icon="🏃" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                🏃
-              </button>
-              <button type="button" data-icon="📖" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                📖
-              </button>
-              <button type="button" data-icon="💧" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                💧
-              </button>
-              <button type="button" data-icon="🍽️" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                🍽️
-              </button>
-              <button type="button" data-icon="💤" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                💤
-              </button>
-              <button type="button" data-icon="📝" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                📝
-              </button>
-              <button type="button" data-icon="🧘" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                🧘
-              </button>
-              <button type="button" data-icon="📱" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                📱
-              </button>
-              <button type="button" data-icon="💪" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                💪
-              </button>
-              <button type="button" data-icon="🎯" class="icon-option p-2 rounded-lg border hover:bg-gray-100 text-xl">
-                🎯
-              </button>
+            <span class="label" id="routineIconLabel">Ikon rutinitas</span>
+            <div class="mb-2 flex flex-wrap gap-2" role="group" aria-labelledby="routineIconLabel">
+              <button type="button" data-icon="🏃" class="icon-option" aria-pressed="false" aria-label="Ikon lari">🏃</button>
+              <button type="button" data-icon="📖" class="icon-option" aria-pressed="false" aria-label="Ikon membaca">📖</button>
+              <button type="button" data-icon="💧" class="icon-option" aria-pressed="false" aria-label="Ikon minum air">💧</button>
+              <button type="button" data-icon="🍽️" class="icon-option" aria-pressed="false" aria-label="Ikon makan">🍽️</button>
+              <button type="button" data-icon="💤" class="icon-option" aria-pressed="false" aria-label="Ikon tidur">💤</button>
+              <button type="button" data-icon="📝" class="icon-option" aria-pressed="false" aria-label="Ikon menulis">📝</button>
+              <button type="button" data-icon="🧘" class="icon-option" aria-pressed="false" aria-label="Ikon meditasi">🧘</button>
+              <button type="button" data-icon="📱" class="icon-option" aria-pressed="false" aria-label="Ikon ponsel">📱</button>
+              <button type="button" data-icon="💪" class="icon-option" aria-pressed="false" aria-label="Ikon olahraga">💪</button>
+              <button type="button" data-icon="🎯" class="icon-option" aria-pressed="false" aria-label="Ikon target">🎯</button>
             </div>
-            <input type="text" id="routineIcon" placeholder="Atau ketik icon manual (emoji)"
-              class="w-full px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-              maxlength="2" />
+            <label class="sr-only" for="routineIcon">Ikon pilihanmu</label>
+            <input type="text" id="routineIcon" placeholder="Atau ketik ikon pilihanmu" class="field" maxlength="2" />
           </div>
 
-          <!-- Nama Rutinitas -->
           <div class="mb-4">
-            <label class="block text-sm font-medium mb-1">Nama Rutinitas <span class="text-red-500">*</span></label>
-            <input type="text" id="routineTitle" placeholder="Contoh: Olahraga pagi" required
-              class="w-full px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary" />
+            <label class="label" for="routineTitle">Nama rutinitas</label>
+            <input type="text" id="routineTitle" placeholder="Contoh: Olahraga pagi" required class="field" />
           </div>
 
-          <!-- Waktu Mulai - Selesai -->
-          <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="mb-4 grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-sm font-medium mb-1">Jam Mulai</label>
-              <input type="time" id="routineStartTime" value="07:00"
-                class="w-full px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary" />
+              <label class="label" for="routineStartTime">Jam mulai</label>
+              <input type="time" id="routineStartTime" value="07:00" class="field" />
             </div>
             <div>
-              <label class="block text-sm font-medium mb-1">Jam Selesai</label>
-              <input type="time" id="routineEndTime" value="08:00"
-                class="w-full px-4 py-2 bg-gray-50 dark:bg-gray-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary" />
+              <label class="label" for="routineEndTime">Jam selesai</label>
+              <input type="time" id="routineEndTime" value="08:00" class="field" />
             </div>
           </div>
 
-          <div class="flex gap-3 mt-6">
-            <button type="button" onclick="window.routineManager.closeModal()"
-              class="flex-1 px-4 py-2 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 transition">
-              Batal
-            </button>
-            <button type="submit" class="flex-1 px-4 py-2 btn-primary glow rounded-lg hover:bg-indigo-600 transition">
-              Tambah
-            </button>
+          <div class="sticky -bottom-5 z-10 -mx-5 mt-6 flex gap-3 border-t border-line bg-surface px-5 py-3 sm:-bottom-6 sm:-mx-6 sm:px-6">
+            <button type="button" onclick="window.routineManager.closeModal()" class="btn-secondary flex-1">Batal</button>
+            <button type="submit" class="btn-primary flex-1">Tambah</button>
           </div>
         </form>
       </div>
     </div>
 
-    <div id="confirmModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center z-[60]">
-      <div class="bg-white dark:bg-darkCard w-full max-w-xs rounded-2xl p-6 text-center">
-        <div
-          class="w-14 h-14 bg-red-100 dark:bg-red-900/30 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">
+    <!-- MODAL KONFIRMASI HAPUS -->
+    <div id="confirmModal" class="modal-backdrop fixed inset-0 z-[60] hidden items-center justify-center p-4"
+      role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+      <div class="modal-panel w-full max-w-xs p-6 text-center animate-fade-in">
+        <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger" aria-hidden="true">
           <i class="fa-solid fa-trash-can"></i>
         </div>
-        <h3 class="text-xl font-bold mb-2">Yakin mau hapus?</h3>
-        <p class="text-gray-500 dark:text-gray-400 text-sm mb-6">
-          Data yang udah dihapus nggak bisa balik lagi!
-        </p>
-        <div class="flex gap-3">
-          <button onclick="window.confirmModal.close()"
-            class="flex-1 px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-600 transition font-semibold">
-            Batal
-          </button>
-          <button id="confirmDeleteBtn"
-            class="flex-1 px-4 py-2 bg-red-500 text-white rounded-xl hover:bg-red-600 transition font-semibold">
-            Hapus!
-          </button>
+        <h3 id="confirmModalTitle" class="text-lg font-bold">Yakin mau hapus?</h3>
+        <p class="mt-1 text-sm text-muted">Data yang sudah dihapus tidak bisa balik lagi.</p>
+        <div class="mt-5 flex gap-3">
+          <button type="button" onclick="window.confirmModal.close()" class="btn-secondary flex-1">Batal</button>
+          <button type="button" id="confirmDeleteBtn" class="btn-danger flex-1">Hapus</button>
         </div>
       </div>
     </div>
 
-    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2"></div>
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-[9999] flex flex-col gap-2" aria-live="polite"></div>
   </div>
 
   <script type="module" src="/src/main.js"></script>

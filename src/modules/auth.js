@@ -10,10 +10,24 @@ import {
   onAuthStateChanged
 } from "../firebase";
 import { UI } from "./ui";
-import { AppState, resetState } from "./state";
+
 import { showToast } from "../utils/toast";
 
+// Aturan verifikasi yang sudah ada: akun email dan password wajib
+// terverifikasi sebelum dashboard dan datanya dimuat. Akun Google
+// mengikuti aturan lama dan tidak digerbangi di sini.
+function needsEmailVerification(user) {
+  if (!user || user.emailVerified) return false;
+  const providers = Array.isArray(user.providerData) ? user.providerData : [];
+  if (providers.some((provider) => provider?.providerId === "google.com")) return false;
+  return true;
+}
+
 export const AuthManager = {
+  // Selama login atau daftar email berjalan, monitor tidak ikut campur:
+  // alur itu sendiri yang mengirim verifikasi lalu signOut, supaya email
+  // verifikasi tidak gagal karena sesi keburu ditutup monitor.
+  _authFlowInProgress: false,
   // Google Login
   async loginWithGoogle() {
     try {
@@ -35,11 +49,14 @@ export const AuthManager = {
 
   // Email/Password Register
   async registerWithEmail(email, password) {
+    this._authFlowInProgress = true;
     try {
       const result = await createUserWithEmailAndPassword(auth, email, password);
-      await sendEmailVerification(auth.currentUser);
-      showToast("Akun berhasil dibuat! Silakan verifikasi email Anda.", "success");
-      return result.user;
+      await sendEmailVerification(result.user);
+      // Dashboard tidak boleh sempat termuat sebelum email terverifikasi.
+      await firebaseSignOut(auth);
+      showToast("Akun berhasil dibuat! Verifikasi email dulu, lalu login.", "success");
+      return null;
     } catch (error) {
       console.error("Register error:", error);
       if (error.code === 'auth/email-already-in-use') {
@@ -50,11 +67,14 @@ export const AuthManager = {
         showToast(error.message || "Gagal mendaftar!", "error");
       }
       throw error;
+    } finally {
+      this._authFlowInProgress = false;
     }
   },
 
   // Email/Password Login
   async loginWithEmail(email, password) {
+  this._authFlowInProgress = true;
   try {
     const result = await signInWithEmailAndPassword(auth, email, password);
     
@@ -83,6 +103,8 @@ export const AuthManager = {
       showToast(error.message || "Gagal login!", "error");
     }
     throw error;
+  } finally {
+    this._authFlowInProgress = false;
   }
 },
 
@@ -91,7 +113,7 @@ async resetPassword(email) {
   try {
     await sendPasswordResetEmail(auth, email);
     // 🔥 TAMBAHKAN PESAN DENGAN PERINGATAN CEK SPAM
-    showToast("📧 Email reset password telah dikirim! Cek inbox atau folder Spam/Junk Anda.", "success");
+    showToast("Email reset password telah dikirim. Cek inbox atau folder Spam.", "success");
     return true;
   } catch (error) {
     console.error("Reset password error:", error);
@@ -109,11 +131,10 @@ async resetPassword(email) {
 },
 
   // Logout
-  async logout() {
+  async logout({ silent = false } = {}) {
     try {
       await firebaseSignOut(auth);
-      showToast("Berhasil logout. Sampai jumpa!", "success");
-      resetState();
+      if (!silent) showToast("Berhasil logout. Sampai jumpa!", "success");
       return true;
     } catch (error) {
       console.error("Logout error:", error);
@@ -124,8 +145,22 @@ async resetPassword(email) {
 
   // Monitor auth state
   monitorState() {
-    onAuthStateChanged(auth, (user) => {
-      AppState.currentUser = user;
+    onAuthStateChanged(auth, async (user) => {
+      if (user && needsEmailVerification(user)) {
+        // Belum terverifikasi: dashboard dan data tidak dimuat sama
+        // sekali. Di luar alur login atau daftar, sesi langsung ditutup
+        // supaya tidak menggantung sebagai sesi setengah masuk.
+        UI.renderAuthState(null);
+        if (!this._authFlowInProgress) {
+          showToast("Email belum diverifikasi! Cek inbox Anda, lalu login lagi.", "warning");
+          try {
+            await firebaseSignOut(auth);
+          } catch (error) {
+            console.error("Sign out unverified error:", error);
+          }
+        }
+        return;
+      }
       UI.renderAuthState(user);
     });
   }

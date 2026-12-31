@@ -1,3 +1,5 @@
+import { todayKey } from "./dateLocal";
+
 export function saveToLocalStorage(key, data) {
   try {
     localStorage.setItem(key, JSON.stringify(data));
@@ -18,9 +20,11 @@ export function loadFromLocalStorage(key, defaultValue = null) {
   }
 }
 
-export function recordActivity(activityLog) {
-  const today = new Date().toISOString().split("T")[0];
+// Catat satu aktivitas pada tanggal lokal hari ini. Penyimpanan diserahkan
+// ke pemanggil (saveActivityLog per uid), bukan kunci lama tanpa uid.
+export function recordActivity(activityLog, saveFn) {
+  const today = todayKey();
   activityLog[today] = (activityLog[today] || 0) + 1;
-  saveToLocalStorage("activityLog", activityLog);
+  if (typeof saveFn === "function") saveFn();
   return activityLog;
 }

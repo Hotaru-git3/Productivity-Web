@@ -1,10 +1,198 @@
 import { db } from "../firebase";
 import { collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where } from "firebase/firestore";
-import { AppState } from "./state";
+import { AppState, captureSession, isSessionCurrent, saveActivityLog } from "./state";
 import { showToast } from "../utils/toast";
-import { recordActivity } from "../utils/storage";
+import { todayKey, isScheduledOnDay, routineStreak, routineCompletionRate } from "../utils/dateLocal";
+import { activateModalFocus, deactivateModalFocus } from "../utils/modalFocus";
 
 const ROUTINES_COLLECTION = collection(db, "routines");
+
+// Antrean sinkron per rutinitas, pola yang sama dengan tugas: perubahan
+// diterapkan optimistis saat itu juga, tulisan Firestore antre berurutan,
+// dan rollback selalu ke keadaan terakhir yang terkonfirmasi server.
+const pendingToggles = new Map();
+const pendingEdits = new Map();
+const pendingDeletes = new Map();
+const pendingAdds = new Map();
+const idAliases = new Map();
+const addedAtById = new Map();
+let tempIdCounter = 0;
+
+function makeTempId() {
+  tempIdCounter += 1;
+  return `rutinitas-sementara-${Date.now()}-${tempIdCounter}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function resolveRoutineId(id) {
+  return idAliases.get(id) || id;
+}
+
+function findRoutine(id) {
+  const resolved = resolveRoutineId(id);
+  return AppState.routines.find(r => r.id === resolved || r.id === id);
+}
+
+async function waitForRealId(id) {
+  const resolved = resolveRoutineId(id);
+  if (resolved !== id) return resolved;
+  const entry = pendingAdds.get(id);
+  if (!entry) return id;
+  const realId = await entry.promise;
+  return realId || null;
+}
+
+function addFailedError() {
+  const error = new Error("Tambah rutinitas gagal, operasi antre dibatalkan.");
+  error.addFailed = true;
+  return error;
+}
+
+function ensureHistory(routine) {
+  if (!routine.history || typeof routine.history !== "object" || Array.isArray(routine.history)) {
+    routine.history = {};
+  }
+  return routine.history;
+}
+
+function cloneContribution(contribution) {
+  return contribution ? { ...contribution } : null;
+}
+
+function applyContributionDiff(from, to) {
+  let changed = false;
+  if (from?.counted && from.date && (AppState.activityLog[from.date] || 0) > 0) {
+    AppState.activityLog[from.date] -= 1;
+    if (AppState.activityLog[from.date] === 0) delete AppState.activityLog[from.date];
+    changed = true;
+  }
+  if (to?.counted && to.date) {
+    AppState.activityLog[to.date] = (AppState.activityLog[to.date] || 0) + 1;
+    changed = true;
+  }
+  if (changed) saveActivityLog();
+}
+
+function queryAll(selector) {
+  return typeof document.querySelectorAll === "function"
+    ? document.querySelectorAll(selector)
+    : [];
+}
+
+// Jam selesai sebelum jam mulai sah sebagai rutinitas lintas tengah malam,
+// misalnya tidur 22:00 sampai 06:00: tidak ada hitungan durasi di aplikasi
+// ini, jam hanya ditampilkan dan jam mulai dipakai penanda "Sekarang" di
+// Dashboard. Yang ditolak hanya jam yang sama persis atau format rusak.
+function validateTimes(startTime, endTime) {
+  const pattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!pattern.test(startTime || "") || !pattern.test(endTime || "")) {
+    showToast("Jam mulai dan jam selesai harus diisi dengan format jam yang benar.", "error");
+    return false;
+  }
+  if (startTime === endTime) {
+    showToast("Jam selesai tidak boleh sama dengan jam mulai. Untuk rutinitas lintas tengah malam, isi jam selesai sesudah tengah malam, misalnya 22:00 sampai 06:00.", "error");
+    return false;
+  }
+  return true;
+}
+
+function pickEditFields(source) {
+  return {
+    days: Array.isArray(source.days) ? [...source.days] : [],
+    icon: source.icon || "📌",
+    title: source.title,
+    startTime: source.startTime || "07:00",
+    endTime: source.endTime || "08:00"
+  };
+}
+
+function findPendingAddForFetched(fetched) {
+  for (const entry of pendingAdds.values()) {
+    if (entry.realId && entry.realId === fetched.id) return entry;
+    const local = entry.routine;
+    if (
+      fetched.createdAt != null &&
+      fetched.createdAt === local.createdAt &&
+      fetched.title === local.title &&
+      fetched.userId === local.userId
+    ) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+function mergeFetchedRoutines(fetchedRoutines, fetchStartedAt = 0) {
+  const result = [];
+  const seen = new Set();
+
+  for (const fetched of fetchedRoutines) {
+    if (seen.has(fetched.id)) continue;
+    if (pendingDeletes.has(fetched.id)) continue;
+
+    const pendingAdd = findPendingAddForFetched(fetched);
+    if (pendingAdd) {
+      if (pendingDeletes.has(pendingAdd.tempId) || pendingDeletes.has(fetched.id)) continue;
+      const local = AppState.routines.find(r => r.id === pendingAdd.tempId || r.id === fetched.id);
+      if (local && !seen.has(local.id)) {
+        result.push(local);
+        seen.add(local.id);
+        seen.add(fetched.id);
+      }
+      continue;
+    }
+
+    const local = AppState.routines.find(r => r.id === fetched.id);
+    const merged = { ...fetched };
+    ensureHistory(merged);
+    if (local && pendingToggles.has(fetched.id)) {
+      merged.history = ensureHistory(local);
+      merged.streak = local.streak;
+      merged.lastCompleted = local.lastCompleted;
+    }
+    if (local && pendingEdits.has(fetched.id)) {
+      Object.assign(merged, pickEditFields(local));
+    }
+    result.push(merged);
+    seen.add(fetched.id);
+  }
+
+  for (const local of AppState.routines) {
+    if (seen.has(local.id)) continue;
+    if (pendingDeletes.has(local.id)) continue;
+    const stillSyncing = pendingAdds.has(local.id);
+    const addedDuringFetch = (addedAtById.get(local.id) || 0) > fetchStartedAt;
+    if (stillSyncing || addedDuringFetch) {
+      result.push(local);
+      seen.add(local.id);
+    }
+  }
+
+  return result;
+}
+
+function movePendingKey(map, fromId, toId) {
+  if (fromId === toId || !map.has(fromId)) return;
+  map.set(toId, map.get(fromId));
+  map.delete(fromId);
+}
+
+function syncRoutineIconSelection(value) {
+  queryAll(".icon-option").forEach((btn) => {
+    const selected = btn.getAttribute("data-icon") === value;
+    btn.classList.toggle("selected", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+export function clearRoutineSessionState() {
+  for (const entry of pendingAdds.values()) entry.resolve?.(null);
+  pendingToggles.clear();
+  pendingEdits.clear();
+  pendingDeletes.clear();
+  pendingAdds.clear();
+  idAliases.clear();
+  addedAtById.clear();
+}
 
 export const RoutineManager = {
 
@@ -16,150 +204,403 @@ export const RoutineManager = {
     }
   },
 
-  async load() {
-    const user = AppState.currentUser;
-    if (!user) {
-      console.log("No user, skipping routine load");
-      return;
+  refreshUI() {
+    this.render();
+    if (window.Dashboard && typeof window.Dashboard.update === 'function') {
+      window.Dashboard.update();
     }
+  },
+
+  async load() {
+    const captured = captureSession();
+    if (!captured.uid) return;
+    const fetchStartedAt = Date.now();
 
     try {
-      console.log("Loading routines for user:", user.uid);
-      const q = query(ROUTINES_COLLECTION, where("userId", "==", user.uid));
+      const q = query(ROUTINES_COLLECTION, where("userId", "==", captured.uid));
       const querySnapshot = await getDocs(q);
-      AppState.routines = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      if (!isSessionCurrent(captured)) return;
+      AppState.routines = mergeFetchedRoutines(
+        querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })),
+        fetchStartedAt
+      );
+      AppState.routines.forEach(routine => ensureHistory(routine));
       console.log("✅ Routines loaded:", AppState.routines.length);
-      
+
       this.render();
-      window.dispatchEvent(new CustomEvent("routines-updated"));
-      
+      if (typeof window.dispatchEvent === "function" && typeof CustomEvent !== "undefined") {
+        window.dispatchEvent(new CustomEvent("routines-updated"));
+      }
+
       if (window.Dashboard && typeof window.Dashboard.updateRoutineWidget === 'function') {
         window.Dashboard.updateRoutineWidget();
       }
-      
+
       if (window.Dashboard && typeof window.Dashboard.update === 'function') {
         window.Dashboard.update();
       }
-      
+
     } catch (error) {
+      if (!isSessionCurrent(captured)) return;
       console.error("Failed to load routines:", error);
+      showToast("Gagal memuat rutinitas", "error");
     }
   },
 
-  async add(data) {
+  // Tambah optimistis dengan ID sementara. Return true hanya sesudah
+  // addDoc terkonfirmasi, supaya modal hanya tutup saat sukses dan tetap
+  // terbuka dengan isian utuh bila gagal.
+  add(data) {
     const user = AppState.currentUser;
-    if (!user) return showToast("Login dulu!", "error");
-
-    try {
-      await addDoc(ROUTINES_COLLECTION, {
-        days: data.days || [],
-        icon: data.icon || "📌",
-        title: data.title,
-        startTime: data.startTime || "07:00",
-        endTime: data.endTime || "08:00",
-        streak: 0,
-        lastCompleted: null,
-        history: {},
-        userId: user.uid,
-        createdAt: Date.now()
-      });
-      showToast("✅ Rutinitas ditambahkan!", "success");
-      await this.load();
-      
-    } catch (error) {
-      console.error("Failed to add routine:", error);
-      showToast("Gagal menambahkan!", "error");
+    if (!user) {
+      showToast("Login dulu!", "error");
+      return Promise.resolve(false);
     }
+    if (!data?.title?.trim()) {
+      showToast("Nama rutinitas tidak boleh kosong!", "error");
+      return Promise.resolve(false);
+    }
+    const fields = pickEditFields(data);
+    if (!validateTimes(fields.startTime, fields.endTime)) return Promise.resolve(false);
+
+    const captured = captureSession();
+    const tempId = makeTempId();
+    const routine = {
+      id: tempId,
+      ...fields,
+      streak: 0,
+      lastCompleted: null,
+      history: {},
+      userId: user.uid,
+      createdAt: Date.now()
+    };
+
+    let resolveEntry;
+    const entry = {
+      tempId,
+      realId: null,
+      routine,
+      failed: false,
+      resolve: null,
+      promise: new Promise(resolve => { resolveEntry = resolve; })
+    };
+    entry.resolve = resolveEntry;
+    pendingAdds.set(tempId, entry);
+    addedAtById.set(tempId, Date.now());
+
+    AppState.routines.push(routine);
+    this.refreshUI();
+
+    const sync = (async () => {
+      try {
+        const ref = await addDoc(ROUTINES_COLLECTION, {
+          days: fields.days,
+          icon: fields.icon,
+          title: fields.title,
+          startTime: fields.startTime,
+          endTime: fields.endTime,
+          streak: 0,
+          lastCompleted: null,
+          history: {},
+          userId: user.uid,
+          createdAt: routine.createdAt
+        });
+        const realId = ref?.id;
+        if (!realId) throw new Error("addDoc tidak mengembalikan ID rutinitas.");
+        entry.realId = realId;
+        idAliases.set(tempId, realId);
+        addedAtById.set(realId, addedAtById.get(tempId) || Date.now());
+        addedAtById.delete(tempId);
+        movePendingKey(pendingToggles, tempId, realId);
+        movePendingKey(pendingEdits, tempId, realId);
+        movePendingKey(pendingDeletes, tempId, realId);
+
+        const duplicateIndex = AppState.routines.findIndex(r => r.id === realId && r !== routine);
+        if (duplicateIndex !== -1) {
+          const duplicate = AppState.routines[duplicateIndex];
+          Object.assign(routine, { ...duplicate, ...routine, id: realId });
+          AppState.routines.splice(duplicateIndex, 1);
+        } else {
+          routine.id = realId;
+        }
+        pendingAdds.delete(tempId);
+        resolveEntry(realId);
+        if (!isSessionCurrent(captured)) return true;
+        this.refreshUI();
+        showToast("Rutinitas ditambahkan.", "success");
+        return true;
+      } catch (error) {
+        entry.failed = true;
+        if (!isSessionCurrent(captured)) {
+          pendingAdds.delete(tempId);
+          resolveEntry(null);
+          return false;
+        }
+        console.error("Failed to add routine:", error);
+        pendingAdds.delete(tempId);
+        addedAtById.delete(tempId);
+
+        const wasDeleted = pendingDeletes.has(tempId);
+        const index = AppState.routines.findIndex(r => r.id === tempId);
+        if (index !== -1) AppState.routines.splice(index, 1);
+
+        const toggleEntry = pendingToggles.get(tempId);
+        if (toggleEntry) {
+          applyContributionDiff(toggleEntry.currentContribution, null);
+          toggleEntry.currentContribution = null;
+        }
+
+        resolveEntry(null);
+        this.refreshUI();
+        if (!wasDeleted) {
+          showToast("Gagal menambahkan rutinitas, rutinitasnya ditarik dari daftar.", "error");
+        }
+        return false;
+      }
+    })();
+
+    return sync;
   },
 
-  async toggle(id) {
-    const routine = AppState.routines.find(r => r.id === id);
-    if (!routine) return;
+  // Centang optimistis penuh: history, streak, Dashboard, dan catatan
+  // aktivitas berubah pada klik yang sama. Gagal rollback penuh ke keadaan
+  // terkonfirmasi server. Rutinitas lama tanpa history diberi default aman.
+  toggle(id) {
+    const routine = findRoutine(id);
+    if (!routine) return Promise.resolve(false);
 
-    const today = new Date().toISOString().split("T")[0];
-    const isCompleted = routine.history?.[today] || false;
+    const currentId = routine.id;
+    const history = ensureHistory(routine);
+    const today = todayKey();
+    const isCompleted = history[today] || false;
+    const newCompleted = !isCompleted;
 
-    if (isCompleted) {
-      routine.history[today] = false;
-      routine.streak = this.calculateStreak(routine.history);
-      showToast(`⏸️ "${routine.title}" dibatalkan`, "info");
-    } else {
-      routine.history[today] = true;
-      routine.lastCompleted = today;
-      routine.streak = this.calculateStreak(routine.history);
-      showToast(`✅ "${routine.title}" selesai!`, "success");
-      recordActivity(AppState.activityLog);
+    let entry = pendingToggles.get(currentId) || pendingToggles.get(id);
+    if (!entry) {
+      const inferred = isCompleted
+        ? { date: today, counted: (AppState.activityLog[today] || 0) > 0 }
+        : null;
+      entry = {
+        latestSeq: 0,
+        active: 0,
+        serverState: {
+          history: { ...history },
+          streak: routine.streak || 0,
+          lastCompleted: routine.lastCompleted ?? null
+        },
+        serverContribution: cloneContribution(inferred),
+        currentContribution: cloneContribution(inferred),
+        chain: Promise.resolve()
+      };
+      pendingToggles.set(currentId, entry);
     }
+    const seq = ++entry.latestSeq;
+    entry.active += 1;
+    const captured = captureSession();
 
-    try {
-      await updateDoc(doc(db, "routines", id), {
-        history: routine.history,
-        lastCompleted: routine.lastCompleted,
-        streak: routine.streak
+    history[today] = newCompleted;
+    if (newCompleted) routine.lastCompleted = today;
+    routine.streak = this.calculateStreak(history, routine.days);
+
+    const newContribution = newCompleted ? { date: today, counted: true } : null;
+    applyContributionDiff(entry.currentContribution, newContribution);
+    entry.currentContribution = cloneContribution(newContribution);
+
+    this.refreshUI();
+    if (newCompleted) showToast(`"${routine.title}" selesai.`, "success");
+    else showToast(`"${routine.title}" dibatalkan.`, "info");
+
+    const payload = {
+      history: { ...history },
+      lastCompleted: routine.lastCompleted ?? null,
+      streak: routine.streak
+    };
+
+    const sync = entry.chain
+      .then(async () => {
+        const realId = await waitForRealId(currentId);
+        if (!realId) throw addFailedError();
+        await updateDoc(doc(db, "routines", realId), payload);
+        entry.serverState = {
+          history: { ...payload.history },
+          streak: payload.streak,
+          lastCompleted: payload.lastCompleted
+        };
+        entry.serverContribution = cloneContribution(newContribution);
+        return true;
+      })
+      .catch((error) => {
+        if (error?.addFailed || pendingDeletes.has(resolveRoutineId(currentId))) {
+          return false;
+        }
+        if (!isSessionCurrent(captured)) return false;
+        console.error("Failed to toggle routine:", error);
+        if (seq === entry.latestSeq) {
+          const current = findRoutine(currentId);
+          if (current) {
+            current.history = { ...entry.serverState.history };
+            current.streak = entry.serverState.streak;
+            current.lastCompleted = entry.serverState.lastCompleted;
+          }
+          applyContributionDiff(entry.currentContribution, entry.serverContribution);
+          entry.currentContribution = cloneContribution(entry.serverContribution);
+          this.refreshUI();
+          showToast("Gagal menyimpan perubahan rutinitas, status dikembalikan seperti semula.", "error");
+        }
+        return false;
+      })
+      .finally(() => {
+        entry.active -= 1;
+        if (entry.active === 0) {
+          for (const [key, value] of pendingToggles) {
+            if (value === entry) pendingToggles.delete(key);
+          }
+        }
       });
-      await this.load();
-      
-    } catch (error) {
-      console.error("Failed to toggle routine:", error);
-      showToast("Gagal update!", "error");
-    }
+
+    entry.chain = sync;
+    return sync;
   },
 
-  async update(id, data) {
+  // Edit optimistis lokal tanpa load(). Return true hanya sesudah
+  // updateDoc terkonfirmasi, supaya modal hanya tutup saat sukses.
+  update(id, data) {
     const user = AppState.currentUser;
-    if (!user) return showToast("Login dulu!", "error");
-
-    try {
-      await updateDoc(doc(db, "routines", id), {
-        days: data.days || [],
-        icon: data.icon || "📌",
-        title: data.title,
-        startTime: data.startTime || "07:00",
-        endTime: data.endTime || "08:00",
-        updatedAt: Date.now()
-      });
-      showToast("✅ Rutinitas berhasil diupdate!", "success");
-      await this.load();
-    } catch (error) {
-      console.error("Failed to update routine:", error);
-      showToast("Gagal mengupdate!", "error");
+    if (!user) {
+      showToast("Login dulu!", "error");
+      return Promise.resolve(false);
     }
+    if (!data?.title?.trim()) {
+      showToast("Nama rutinitas tidak boleh kosong!", "error");
+      return Promise.resolve(false);
+    }
+    const fields = pickEditFields(data);
+    if (!validateTimes(fields.startTime, fields.endTime)) return Promise.resolve(false);
+
+    const routine = findRoutine(id);
+    if (!routine) {
+      // Rutinitas sementara yang addDoc-nya gagal sudah ditarik dari
+      // daftar, tetapi modal editnya masih terbuka dengan isian utuh.
+      // Kirim ulang dari modal itu berarti buat baru dengan isian tersebut.
+      if (pendingDeletes.has(resolveRoutineId(id))) return Promise.resolve(false);
+      return this.add(data);
+    }
+
+    const currentId = routine.id;
+    let entry = pendingEdits.get(currentId) || pendingEdits.get(id);
+    if (!entry) {
+      entry = {
+        latestSeq: 0,
+        active: 0,
+        serverFields: pickEditFields(routine),
+        chain: Promise.resolve()
+      };
+      pendingEdits.set(currentId, entry);
+    }
+    const seq = ++entry.latestSeq;
+    entry.active += 1;
+    const captured = captureSession();
+
+    Object.assign(routine, fields, { days: [...fields.days] });
+    this.refreshUI();
+
+    const sync = entry.chain
+      .then(async () => {
+        const realId = await waitForRealId(currentId);
+        if (!realId) throw addFailedError();
+        await updateDoc(doc(db, "routines", realId), {
+          ...fields,
+          days: [...fields.days],
+          updatedAt: Date.now()
+        });
+        entry.serverFields = { ...fields, days: [...fields.days] };
+        return true;
+      })
+      .catch((error) => {
+        if (error?.addFailed || pendingDeletes.has(resolveRoutineId(currentId))) {
+          return false;
+        }
+        if (!isSessionCurrent(captured)) return false;
+        console.error("Failed to update routine:", error);
+        if (seq === entry.latestSeq) {
+          const current = findRoutine(currentId);
+          if (current) {
+            Object.assign(current, entry.serverFields, { days: [...entry.serverFields.days] });
+          }
+          this.refreshUI();
+          showToast("Gagal memperbarui rutinitas, perubahan dikembalikan seperti semula.", "error");
+        }
+        return false;
+      })
+      .finally(() => {
+        entry.active -= 1;
+        if (entry.active === 0) {
+          for (const [key, value] of pendingEdits) {
+            if (value === entry) pendingEdits.delete(key);
+          }
+        }
+      });
+
+    entry.chain = sync;
+    return sync;
   },
 
-  async delete(id) {
-    try {
-      await deleteDoc(doc(db, "routines", id));
-      await this.load();
-      showToast("🗑️ Rutinitas dihapus!", "success");
-      
-    } catch (error) {
+  delete(id) {
+    const routine = findRoutine(id);
+    if (!routine) return Promise.resolve(false);
+    const currentId = routine.id;
+    if (pendingDeletes.has(currentId)) return Promise.resolve(false);
+    const index = AppState.routines.findIndex(r => r.id === currentId);
+
+    const captured = captureSession();
+    const toggleEntry = pendingToggles.get(currentId) || null;
+    const editEntry = pendingEdits.get(currentId) || null;
+    const entry = { routine, index, toggleEntry, editEntry };
+    pendingDeletes.set(currentId, entry);
+
+    AppState.routines.splice(index, 1);
+    this.refreshUI();
+    showToast("Rutinitas dihapus.", "success");
+
+    const sync = (async () => {
+      if (toggleEntry) await toggleEntry.chain;
+      if (editEntry) await editEntry.chain;
+      const realId = await waitForRealId(currentId);
+      if (!realId) return true;
+      await deleteDoc(doc(db, "routines", realId));
+      return true;
+    })().catch((error) => {
+      if (!isSessionCurrent(captured)) return false;
       console.error("Failed to delete routine:", error);
-      showToast("Gagal menghapus!", "error");
-    }
+      pendingDeletes.delete(resolveRoutineId(currentId));
+      pendingDeletes.delete(currentId);
+      if (toggleEntry) {
+        routine.history = { ...toggleEntry.serverState.history };
+        routine.streak = toggleEntry.serverState.streak;
+        routine.lastCompleted = toggleEntry.serverState.lastCompleted;
+        applyContributionDiff(toggleEntry.currentContribution, toggleEntry.serverContribution);
+        toggleEntry.currentContribution = cloneContribution(toggleEntry.serverContribution);
+      }
+      if (editEntry) {
+        Object.assign(routine, editEntry.serverFields, { days: [...editEntry.serverFields.days] });
+      }
+      if (!AppState.routines.some(r => r.id === routine.id)) {
+        AppState.routines.splice(Math.min(entry.index, AppState.routines.length), 0, routine);
+      }
+      this.refreshUI();
+      showToast("Gagal menghapus rutinitas, rutinitasnya dikembalikan ke daftar.", "error");
+      return false;
+    });
+
+    return sync;
   },
 
-  calculateStreak(history) {
-    let streak = 0;
-    const today = new Date();
-    for (let i = 0; i < 30; i++) {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split("T")[0];
-      if (history[dateStr]) streak++;
-      else if (i > 0) break;
-    }
-    return streak;
+  calculateStreak(history, days) {
+    return routineStreak(history, days);
   },
 
-  getCompletionRate(history) {
-    const last7Days = [];
-    for (let i = 0; i < 7; i++) {
-      const date = new Date();
-      date.setDate(date.getDate() - i);
-      last7Days.push(date.toISOString().split("T")[0]);
-    }
-    const completed = last7Days.filter(d => history?.[d]).length;
-    return Math.round((completed / 7) * 100);
+  getCompletionRate(history, days) {
+    return routineCompletionRate(history, days);
   },
 
   getDayName(day) {
@@ -179,419 +620,336 @@ export const RoutineManager = {
 
     if (!AppState.routines || AppState.routines.length === 0) {
       container.innerHTML = `
-        <div class="text-center py-12 text-gray-500">
-          <i class="fa-solid fa-calendar-check text-4xl mb-3 opacity-50"></i>
-          <p>Belum ada rutinitas harian</p>
-          <button onclick="window.routineManager.openAddModal()" 
-            class="mt-3 text-sm text-primary hover:underline">
-            + Tambah rutinitas pertama
+        <div class="empty-state py-10">
+          <p class="font-semibold text-ink">Belum ada rutinitas</p>
+          <p class="mx-auto mt-1 max-w-sm">Tambahkan jadwal harian pertamamu, misalnya berangkat kuliah atau belajar bahasa Jepang.</p>
+          <button type="button" data-routine-action="add" class="btn-primary mt-4">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i> Tambah rutinitas pertama
           </button>
         </div>
       `;
+      this.bindRenderActions(container);
       return;
     }
 
     const routines = [...AppState.routines];
-    const today = new Date().toISOString().split("T")[0];
-    const todayName = ["minggu", "senin", "selasa", "rabu", "kamis", "jumat", "sabtu"][new Date().getDay()];
+    const today = todayKey();
 
-    const todayRoutines = routines.filter(r => {
-      if (!r.days || r.days.length === 0) return true;
-      return r.days.includes(todayName);
-    });
+    const todayRoutines = routines
+      .filter(r => isScheduledOnDay(r.days))
+      .sort((a, b) => String(a.startTime || "99:99").localeCompare(String(b.startTime || "99:99")));
 
-    const otherRoutines = routines.filter(r => {
-      if (!r.days || r.days.length === 0) return false;
-      return !r.days.includes(todayName);
-    });
+    const otherRoutines = routines.filter(r => !isScheduledOnDay(r.days));
 
     let html = `
       <div class="mb-6">
-        <h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
-          <i class="fa-solid fa-sun text-yellow-500"></i> Hari Ini
+        <h3 class="mb-3 text-base font-bold">
+          Hari ini
         </h3>
         <div class="space-y-3">
     `;
 
     for (const routine of todayRoutines) {
       const isDone = routine.history?.[today] || false;
-      const completionRate = this.getCompletionRate(routine.history || {});
-      const daysDisplay = routine.days?.length > 0 
+      const completionRate = this.getCompletionRate(routine.history || {}, routine.days);
+      const daysDisplay = routine.days?.length > 0
         ? routine.days.map(d => this.getDayName(d)).join(", ")
         : "Setiap hari";
+      const safeId = escapeHtml(routine.id);
+      const safeTitle = escapeHtml(routine.title);
 
       html += `
-        <div class="bg-white dark:bg-darkCard rounded-xl p-4 shadow-sm border border-gray-100 dark:border-gray-800">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-3 flex-1">
-              <input type="checkbox" 
-                ${isDone ? "checked" : ""} 
-                onchange="window.routineManager.toggle('${routine.id}')"
-                class="w-5 h-5 rounded accent-primary cursor-pointer shrink-0">
-              <div class="flex-1">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-2xl">${routine.icon || "📌"}</span>
-                  <span class="font-medium ${isDone ? "line-through text-gray-400" : ""}">
-                    ${escapeHtml(routine.title)}
+        <div class="routine-row p-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
+              <label class="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
+                <input type="checkbox"
+                  ${isDone ? "checked" : ""}
+                  data-routine-action="toggle" data-routine-id="${safeId}"
+                  aria-label="Tandai rutinitas ${safeTitle} selesai hari ini"
+                  class="h-5 w-5 shrink-0 cursor-pointer">
+              </label>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="shrink-0 text-xl" aria-hidden="true">${escapeHtml(routine.icon || "📌")}</span>
+                  <span class="min-w-0 flex-1 break-words line-clamp-2 font-medium ${isDone ? "line-through text-muted" : ""}" title="${safeTitle}">
+                    ${safeTitle}
                   </span>
                 </div>
-                <div class="flex items-center gap-3 mt-1 flex-wrap text-xs text-gray-500">
+                <div class="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted">
                   <span class="flex items-center gap-1">
-                    <i class="fa-regular fa-clock"></i> ${routine.startTime || "07:00"} - ${routine.endTime || "08:00"}
+                    <i class="fa-regular fa-clock" aria-hidden="true"></i> ${escapeHtml(routine.startTime || "07:00")} - ${escapeHtml(routine.endTime || "08:00")}
                   </span>
                   <span class="flex items-center gap-1">
-                    <i class="fa-regular fa-calendar"></i> ${daysDisplay}
+                    <i class="fa-regular fa-calendar" aria-hidden="true"></i> ${escapeHtml(daysDisplay)}
                   </span>
-                  ${routine.streak > 0 ? `
-                    <span class="flex items-center gap-1 text-orange-500">
-                      <i class="fa-solid fa-fire"></i> ${routine.streak} hari
+                  ${this.calculateStreak(routine.history, routine.days) > 0 ? `
+                    <span class="chip chip-warning">
+                      <i class="fa-solid fa-fire" aria-hidden="true"></i> ${escapeHtml(this.calculateStreak(routine.history, routine.days))} hari beruntun
                     </span>
                   ` : ""}
                 </div>
               </div>
             </div>
-            <div class="flex items-center gap-1">
-              <button onclick="window.routineManager.openEditModal('${routine.id}')"
-                class="text-gray-400 hover:text-blue-500 p-2 transition shrink-0"
-                title="Edit Rutinitas">
-                <i class="fa-solid fa-pen"></i>
+            <div class="flex shrink-0 items-center gap-1">
+              <button type="button" data-routine-action="edit" data-routine-id="${safeId}"
+                class="icon-btn shrink-0" title="Edit rutinitas" aria-label="Edit rutinitas ${safeTitle}">
+                <i class="fa-solid fa-pen" aria-hidden="true"></i>
               </button>
-              <button onclick="window.routineManager.delete('${routine.id}')"
-                class="text-gray-400 hover:text-red-500 p-2 transition shrink-0">
-                <i class="fa-solid fa-trash"></i>
+              <button type="button" data-routine-action="delete" data-routine-id="${safeId}"
+                class="icon-btn danger shrink-0" title="Hapus rutinitas" aria-label="Hapus rutinitas ${safeTitle}">
+                <i class="fa-solid fa-trash" aria-hidden="true"></i>
               </button>
             </div>
           </div>
-          <div class="mt-2 flex items-center gap-2">
-            <div class="flex-1 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-              <div class="h-full bg-primary rounded-full transition-all" style="width: ${completionRate}%"></div>
+          <div class="mt-3 flex items-center gap-2">
+            <div class="progress-track min-w-0 flex-1" role="progressbar" aria-valuenow="${completionRate}" aria-valuemin="0" aria-valuemax="100" aria-label="Konsistensi rutinitas ${safeTitle} 7 hari terakhir">
+              <div class="progress-fill" style="width: ${completionRate}%"></div>
             </div>
-            <span class="text-[10px] text-gray-400">${completionRate}%</span>
+            <span class="shrink-0 text-xs text-muted">${completionRate}% pekan ini</span>
           </div>
         </div>
       `;
     }
 
     if (todayRoutines.length === 0) {
-      html += `<div class="text-center py-6 text-gray-400 text-sm">Belum ada rutinitas untuk hari ini</div>`;
+      html += `<div class="empty-state">Belum ada rutinitas untuk hari ini. Rutinitas di hari lain ada di bawah.</div>`;
     }
 
     html += `</div></div>`;
 
     if (otherRoutines.length > 0) {
-  html += `
-    <div class="mt-6">
-      <h3 class="text-lg font-semibold mb-3 flex items-center gap-2">
-        <i class="fa-solid fa-calendar-week text-primary"></i> Rutinitas Lainnya
-      </h3>
-      <div class="space-y-3">
-  `;
-  for (const routine of otherRoutines) {
-  const daysDisplay = routine.days?.map(d => this.getDayName(d)).join(", ");
-  html += `
-    <div class="bg-white dark:bg-darkCard rounded-xl p-4 shadow-sm border border-gray-100 dark:border-gray-800 opacity-70">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <span class="text-2xl">${routine.icon || "📌"}</span>
-          <div class="flex-1">
-            <p class="font-medium">${escapeHtml(routine.title)}</p>
-            <div class="flex items-center gap-3 mt-1 text-xs text-gray-500">
-              <span><i class="fa-regular fa-clock"></i> ${routine.startTime || "07:00"} - ${routine.endTime || "08:00"}</span>
-              <span><i class="fa-regular fa-calendar"></i> ${daysDisplay}</span>
+      html += `
+        <div class="mt-6">
+          <h3 class="mb-3 text-base font-bold">
+            Rutinitas hari lain
+          </h3>
+          <div class="space-y-3">
+      `;
+      for (const routine of otherRoutines) {
+        const daysDisplay = routine.days?.map(d => this.getDayName(d)).join(", ") || "";
+        const safeId = escapeHtml(routine.id);
+        const safeTitle = escapeHtml(routine.title);
+        html += `
+          <div class="routine-row p-4">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex min-w-0 flex-1 items-center gap-3">
+                <span class="shrink-0 text-xl" aria-hidden="true">${escapeHtml(routine.icon || "📌")}</span>
+                <div class="min-w-0 flex-1">
+                  <p class="break-words line-clamp-2 font-medium" title="${safeTitle}">${safeTitle}</p>
+                  <div class="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted">
+                    <span><i class="fa-regular fa-clock" aria-hidden="true"></i> ${escapeHtml(routine.startTime || "07:00")} - ${escapeHtml(routine.endTime || "08:00")}</span>
+                    <span><i class="fa-regular fa-calendar" aria-hidden="true"></i> ${escapeHtml(daysDisplay)}</span>
+                  </div>
+                </div>
+              </div>
+              <div class="flex shrink-0 items-center gap-1">
+                <button type="button" data-routine-action="edit" data-routine-id="${safeId}"
+                  class="icon-btn" title="Edit rutinitas" aria-label="Edit rutinitas ${safeTitle}">
+                  <i class="fa-solid fa-pen" aria-hidden="true"></i>
+                </button>
+                <button type="button" data-routine-action="delete" data-routine-id="${safeId}"
+                  class="icon-btn danger" title="Hapus rutinitas" aria-label="Hapus rutinitas ${safeTitle}">
+                  <i class="fa-solid fa-trash" aria-hidden="true"></i>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="flex items-center gap-1">
-          <button onclick="window.routineManager.openEditModal('${routine.id}')"
-            class="text-gray-400 hover:text-blue-500 p-2 transition"
-            title="Edit Rutinitas">
-            <i class="fa-solid fa-pen"></i>
-          </button>
-          <button onclick="window.routineManager.delete('${routine.id}')"
-            class="text-gray-400 hover:text-red-500 p-2 transition"
-            title="Hapus Rutinitas">
-            <i class="fa-solid fa-trash"></i>
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-  html += `</div></div>`;
-}
+        `;
+      }
+      html += `</div></div>`;
+    }
 
     container.innerHTML = html;
+    this.bindRenderActions(container);
   },
 
- openAddModal() {
-  const modal = document.getElementById("routineModal");
-  if (!modal) return;
-
-  const state = { modal: 'routine', action: 'add' };
-  window.history.pushState(state, '', window.location.href);
-
-  const form = document.getElementById("routineForm");
-  if (form) {
-    form.reset();
-    delete form.dataset.editId;
-  }
-  
-  const onPopState = (e) => {
-    if (!e.state || !e.state.modal) {
-      this.closeModal();
-      window.removeEventListener('popstate', onPopState);
-    }
-  };
-  window.addEventListener('popstate', onPopState);
-
-  document.getElementById("routineTitle").value = "";
-  document.getElementById("routineIcon").value = "";
-  document.getElementById("routineStartTime").value = "07:00";
-  document.getElementById("routineEndTime").value = "08:00";
-  
-  // Reset checkbox styling
-  document.querySelectorAll(".day-checkbox").forEach(cb => {
-    cb.checked = false;
-    const parent = cb.closest('label');
-    if (parent) {
-      parent.classList.remove('bg-primary', 'text-white', 'border-primary');
-      parent.classList.add('border-gray-200', 'dark:border-gray-700');
-      parent.style.backgroundColor = '';
-      parent.style.color = '';
-      parent.style.borderColor = '';
-    }
-  });
-  
-  document.querySelectorAll(".icon-option").forEach(btn => {
-    btn.classList.remove("border-primary", "bg-primary/10", "ring-2", "ring-primary");
-  });
-  
-  const modalTitle = modal.querySelector("h3");
-  if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-calendar-plus text-primary"></i> Tambah Rutinitas';
-  
-  const submitBtn = modal.querySelector("button[type='submit']");
-  if (submitBtn) submitBtn.innerHTML = 'Tambah';
-  
-  modal.classList.remove("hidden");
-  modal.classList.add("flex");
-},
-
-// 🔥 TAMBAHKAN INI - FUNGSI EDIT
-openEditModal(id) {
-  console.log("openEditModal dipanggil dengan id:", id);
-  
-  const routine = AppState.routines.find(r => r.id === id);
-  if (!routine) {
-    console.log("Routine not found with id:", id);
-    return;
-  }
-
-  const modal = document.getElementById("routineModal");
-  if (!modal) return;
-
-  const onPopState = (e) => {
-    if (!e.state || !e.state.modal) {
-      this.closeModal();
-      window.removeEventListener('popstate', onPopState);
-    }
-  };
-  window.addEventListener('popstate', onPopState);
-
-  const form = document.getElementById("routineForm");
-  if (form) {
-    form.reset();
-  }
-  
-  // Reset checkbox styling
-  document.querySelectorAll(".day-checkbox").forEach(cb => {
-    cb.checked = false;
-    const parent = cb.closest('label');
-    if (parent) {
-      parent.classList.remove('bg-primary', 'text-white', 'border-primary');
-      parent.classList.add('border-gray-200', 'dark:border-gray-700');
-      parent.style.backgroundColor = '';
-      parent.style.color = '';
-      parent.style.borderColor = '';
-    }
-  });
-  
-  // Reset icon options
-  document.querySelectorAll(".icon-option").forEach(btn => {
-    btn.classList.remove("border-primary", "bg-primary/10", "ring-2", "ring-primary");
-  });
-
-  // Isi form dengan data routine
-  document.getElementById("routineTitle").value = routine.title;
-  document.getElementById("routineIcon").value = routine.icon || "📌";
-  document.getElementById("routineStartTime").value = routine.startTime || "07:00";
-  document.getElementById("routineEndTime").value = routine.endTime || "08:00";
-  
-  // Set checkbox sesuai hari yang dipilih
-  if (routine.days && routine.days.length > 0) {
-    routine.days.forEach(day => {
-      const checkbox = document.querySelector(`.day-checkbox[value="${day}"]`);
-      if (checkbox) {
-        checkbox.checked = true;
-        const parent = checkbox.closest('label');
-        if (parent) {
-          parent.classList.remove('border-gray-200', 'dark:border-gray-700');
-          parent.classList.add('bg-primary', 'text-white', 'border-primary');
-          parent.style.backgroundColor = '#6366f1';
-          parent.style.color = 'white';
-          parent.style.borderColor = '#6366f1';
-        }
+  bindRenderActions(container) {
+    if (typeof container.querySelectorAll !== "function") return;
+    container.querySelectorAll("[data-routine-action]").forEach((el) => {
+      const action = el.dataset.routineAction;
+      const routineId = el.dataset.routineId;
+      if (action === "toggle") {
+        el.addEventListener("change", () => this.toggle(routineId));
+      } else if (action === "edit") {
+        el.addEventListener("click", () => this.openEditModal(routineId));
+      } else if (action === "delete") {
+        el.addEventListener("click", () => this.delete(routineId));
+      } else if (action === "add") {
+        el.addEventListener("click", () => this.openAddModal());
       }
     });
-  }
-  
-  // Set icon yang dipilih
-  const iconValue = routine.icon || "📌";
-  document.getElementById("routineIcon").value = iconValue;
-  document.querySelectorAll(".icon-option").forEach(btn => {
-    if (btn.getAttribute("data-icon") === iconValue) {
-      btn.classList.add("border-primary", "bg-primary/10", "ring-2", "ring-primary");
+  },
+
+  openAddModal() {
+    const modal = document.getElementById("routineModal");
+    if (!modal) return;
+
+    const form = document.getElementById("routineForm");
+    if (form) {
+      form.reset();
+      delete form.dataset.editId;
     }
-  });
-  
-  if (form) form.dataset.editId = id;
-  
-  const modalTitle = modal.querySelector("h3");
-  if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-pen text-primary"></i> Edit Rutinitas';
-  
-  const submitBtn = modal.querySelector("button[type='submit']");
-  if (submitBtn) submitBtn.innerHTML = 'Update';
-  
-  modal.classList.remove("hidden");
-  modal.classList.add("flex");
-},
+
+    document.getElementById("routineTitle").value = "";
+    document.getElementById("routineIcon").value = "";
+    document.getElementById("routineStartTime").value = "07:00";
+    document.getElementById("routineEndTime").value = "08:00";
+
+    queryAll(".day-checkbox").forEach(cb => { cb.checked = false; });
+    syncRoutineIconSelection(null);
+
+    const modalTitle = modal.querySelector("h3");
+    if (modalTitle) modalTitle.textContent = 'Tambah rutinitas';
+
+    const submitBtn = modal.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.textContent = 'Tambah';
+
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    activateModalFocus(modal, {
+      initialFocus: "#routineTitle",
+      fallbackFocus: "#addRoutineBtn",
+      onEscape: () => this.closeModal(),
+    });
+  },
+
+  openEditModal(id) {
+    const routine = findRoutine(id);
+    if (!routine) return;
+
+    const modal = document.getElementById("routineModal");
+    if (!modal) return;
+
+    const form = document.getElementById("routineForm");
+    if (form) form.reset();
+
+    queryAll(".day-checkbox").forEach(cb => { cb.checked = false; });
+    syncRoutineIconSelection(null);
+
+    document.getElementById("routineTitle").value = routine.title ?? "";
+    document.getElementById("routineIcon").value = routine.icon || "📌";
+    document.getElementById("routineStartTime").value = routine.startTime || "07:00";
+    document.getElementById("routineEndTime").value = routine.endTime || "08:00";
+
+    if (routine.days && routine.days.length > 0) {
+      queryAll(".day-checkbox").forEach(checkbox => {
+        if (routine.days.includes(checkbox.value)) checkbox.checked = true;
+      });
+    }
+
+    const iconValue = routine.icon || "📌";
+    document.getElementById("routineIcon").value = iconValue;
+    syncRoutineIconSelection(iconValue);
+
+    if (form) form.dataset.editId = routine.id;
+
+    const modalTitle = modal.querySelector("h3");
+    if (modalTitle) modalTitle.textContent = 'Edit rutinitas';
+
+    const submitBtn = modal.querySelector("button[type='submit']");
+    if (submitBtn) submitBtn.textContent = 'Simpan perubahan';
+
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    activateModalFocus(modal, {
+      initialFocus: "#routineTitle",
+      fallbackFocus: "#addRoutineBtn",
+      onEscape: () => this.closeModal(),
+    });
+  },
 
   closeModal() {
     const modal = document.getElementById("routineModal");
     if (modal) {
       modal.classList.add("hidden");
       modal.classList.remove("flex");
-      
+      deactivateModalFocus(modal);
+
       const form = document.getElementById("routineForm");
       if (form) {
         form.reset();
         delete form.dataset.editId;
       }
-      
-      document.querySelectorAll(".day-checkbox").forEach(cb => {
-        cb.checked = false;
-        const parent = cb.closest('label');
-        if (parent) {
-          parent.classList.remove('bg-primary', 'text-white', 'border-primary');
-          parent.classList.add('border-gray-200', 'dark:border-gray-700');
-          parent.style.backgroundColor = '';
-        }
-      });
-      
-      document.querySelectorAll(".icon-option").forEach(btn => {
-        btn.classList.remove("border-primary", "bg-primary/10", "ring-2", "ring-primary");
-      });
-      
+
+      queryAll(".day-checkbox").forEach(cb => { cb.checked = false; });
+      syncRoutineIconSelection(null);
+
       const modalTitle = modal.querySelector("h3");
-      if (modalTitle) modalTitle.innerHTML = '<i class="fa-solid fa-calendar-plus text-primary"></i> Tambah Rutinitas';
-      
+      if (modalTitle) modalTitle.textContent = 'Tambah rutinitas';
+
       const submitBtn = modal.querySelector("button[type='submit']");
-      if (submitBtn) submitBtn.innerHTML = 'Tambah';
+      if (submitBtn) submitBtn.textContent = 'Tambah';
     }
   },
 
   getSelectedDays() {
     const days = [];
-    document.querySelectorAll(".day-checkbox:checked").forEach(cb => {
+    queryAll(".day-checkbox:checked").forEach(cb => {
       days.push(cb.value);
     });
     return days;
   },
 
   initModalListener() {
-  const form = document.getElementById("routineForm");
-  if (form) {
-    if (form._submitHandler) {
-      form.removeEventListener('submit', form._submitHandler);
-    }
-    
-    form._submitHandler = async (e) => {
-      e.preventDefault();
-      const title = document.getElementById("routineTitle").value.trim();
-      if (!title) {
-        showToast("Nama rutinitas tidak boleh kosong!", "error");
-        return;
+    const form = document.getElementById("routineForm");
+    if (form) {
+      if (form._submitHandler) {
+        form.removeEventListener('submit', form._submitHandler);
       }
 
-      const days = this.getSelectedDays();
-      const icon = document.getElementById("routineIcon").value.trim() || "📌";
-      const startTime = document.getElementById("routineStartTime").value;
-      const endTime = document.getElementById("routineEndTime").value;
-      
-      const editId = form.dataset.editId;
-      
-      if (editId) {
-        await this.update(editId, { days, icon, title, startTime, endTime });
-        delete form.dataset.editId;
-      } else {
-        await this.add({ days, icon, title, startTime, endTime });
-      }
-      
-      this.closeModal();
-    };
-    
-    form.addEventListener('submit', form._submitHandler);
-  }
-  
-  // 🔥 TAMBAHKAN INI - CHECKBOX STYLING
-  document.querySelectorAll(".day-checkbox").forEach(cb => {
-    // Hapus listener lama
-    cb.removeEventListener('change', this._checkboxChangeHandler);
-    
-    // Buat handler baru
-    this._checkboxChangeHandler = function() {
-      const parent = this.closest('label');
-      if (this.checked) {
-        parent.classList.add('bg-primary', 'text-white', 'border-primary');
-        parent.classList.remove('border-gray-200', 'dark:border-gray-700');
-        parent.style.backgroundColor = '#6366f1';
-        parent.style.color = 'white';
-        parent.style.borderColor = '#6366f1';
-      } else {
-        parent.classList.remove('bg-primary', 'text-white', 'border-primary');
-        parent.classList.add('border-gray-200', 'dark:border-gray-700');
-        parent.style.backgroundColor = '';
-        parent.style.color = '';
-        parent.style.borderColor = '';
-      }
-    };
-    
-    cb.addEventListener('change', this._checkboxChangeHandler);
-  });
-  
-  // ICON OPTION STYLING
-  document.querySelectorAll(".icon-option").forEach(btn => {
-    btn.removeEventListener('click', this._iconClickHandler);
-    
-    this._iconClickHandler = () => {
-      const icon = btn.getAttribute("data-icon");
-      document.getElementById("routineIcon").value = icon;
-      document.querySelectorAll(".icon-option").forEach(b => {
-        b.classList.remove("border-primary", "bg-primary/10", "ring-2", "ring-primary");
+      form._submitHandler = async (e) => {
+        e.preventDefault();
+        if (form._submitting) return;
+        const title = document.getElementById("routineTitle").value.trim();
+        if (!title) {
+          showToast("Nama rutinitas tidak boleh kosong!", "error");
+          return;
+        }
+
+        const days = this.getSelectedDays();
+        const icon = document.getElementById("routineIcon").value.trim() || "📌";
+        const startTime = document.getElementById("routineStartTime").value;
+        const endTime = document.getElementById("routineEndTime").value;
+        const editId = form.dataset.editId;
+
+        form._submitting = true;
+        try {
+          const ok = editId
+            ? await this.update(editId, { days, icon, title, startTime, endTime })
+            : await this.add({ days, icon, title, startTime, endTime });
+          // Modal hanya tutup saat sukses. Bila gagal, modal tetap
+          // terbuka dan isian form tidak disentuh.
+          if (ok) this.closeModal();
+        } finally {
+          form._submitting = false;
+        }
+      };
+
+      form.addEventListener('submit', form._submitHandler);
+    }
+
+    const modal = document.getElementById("routineModal");
+    if (modal && !modal._routineIconDelegated) {
+      modal._routineIconDelegated = true;
+      modal.addEventListener('click', (e) => {
+        const btn = e.target.closest?.(".icon-option");
+        if (!btn || !modal.contains(btn)) return;
+        const icon = btn.getAttribute("data-icon") || "";
+        const input = document.getElementById("routineIcon");
+        if (input) input.value = icon;
+        syncRoutineIconSelection(icon);
       });
-      btn.classList.add("border-primary", "bg-primary/10", "ring-2", "ring-primary");
-    };
-    
-    btn.addEventListener('click', this._iconClickHandler);
-  });
-},
+    }
+  },
 };
 
 function escapeHtml(str) {
-  if (!str) return "";
-  return str.replace(/[&<>]/g, function(m) {
+  return String(str ?? "").replace(/[&<>"']/g, function(m) {
     if (m === "&") return "&amp;";
     if (m === "<") return "&lt;";
     if (m === ">") return "&gt;";
-    return m;
+    if (m === '"') return "&quot;";
+    return "&#39;";
   });
 }

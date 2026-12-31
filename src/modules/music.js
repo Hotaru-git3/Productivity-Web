@@ -3,109 +3,130 @@ import { showToast } from "../utils/toast";
 
 let currentAudio = null;
 let isPlaying = false;
+let playSeq = 0;
+
+function releaseAudio(audio) {
+  if (!audio) return;
+  try {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  } catch (e) { /* abaikan */ }
+}
+
+function sliderVolume() {
+  const slider = document.getElementById("volumeSlider");
+  const value = Number(slider?.value);
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value / 100)) : 0.5;
+}
 
 export const MusicPlayer = {
   init() {
     const volumeSlider = document.getElementById("volumeSlider");
-    if (volumeSlider) {
-      volumeSlider.addEventListener("input", (e) => {
-        if (currentAudio) {
-          currentAudio.volume = e.target.value / 100;
-        }
-      });
-    }
+    volumeSlider?.addEventListener("input", (e) => {
+      if (currentAudio) currentAudio.volume = e.target.value / 100;
+    });
   },
 
-  play(type) {
+  async play(type) {
     const playlist = MUSIC_PLAYLISTS[type];
-    if (!playlist) return;
-
-    if (currentAudio) {
-      currentAudio.pause();
-    }
-
-    currentAudio = new Audio(playlist.file);
-    currentAudio.loop = true;
-    currentAudio.volume = 0.5;
-    currentAudio.play().catch(e => {
+    if (!playlist) return false;
+    const seq = ++playSeq;
+    releaseAudio(currentAudio);
+    const audio = new Audio(playlist.file);
+    audio.loop = true;
+    audio.volume = sliderVolume();
+    currentAudio = audio;
+    try {
+      await audio.play();
+    } catch (e) {
+      if (seq !== playSeq) return false;
       console.error("Audio play failed:", e);
-      showToast("Gagal memutar musik, coba lagi", "error");
-    });
-
+      releaseAudio(audio);
+      if (currentAudio === audio) currentAudio = null;
+      isPlaying = false;
+      this.resetUI();
+      showToast("Gagal memutar musik, coba lagi.", "error");
+      return false;
+    }
+    if (seq !== playSeq) {
+      releaseAudio(audio);
+      return false;
+    }
     isPlaying = true;
     this.updateUI(playlist.name);
-    showToast(`🎵 Memutar: ${playlist.name}`, "success");
+    showToast(`Memutar: ${playlist.name}`, "success");
+    return true;
   },
 
-  stop() {
+  stop({ silent = false } = {}) {
+    playSeq += 1;
     if (!currentAudio) {
-      showToast("Tidak ada musik yang sedang diputar", "info");
+      if (!silent) showToast("Tidak ada musik yang sedang diputar", "info");
+      isPlaying = false;
+      this.resetUI();
       return;
     }
-    
     const musicName = document.getElementById("currentMusicLabel")?.innerText || "Musik";
-    
-    if (currentAudio) {
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
-      currentAudio = null;
-    }
+    releaseAudio(currentAudio);
+    currentAudio = null;
     isPlaying = false;
     this.resetUI();
-    
-    // 🔥 TAMBAHKAN TOAST STOP MUSIK
-    showToast(`⏹️ ${musicName} dihentikan`, "info");
+    if (!silent) showToast(`${musicName} dihentikan`, "info");
   },
 
-  togglePlayPause() {
+  async togglePlayPause() {
     if (!currentAudio) {
       showToast("Tidak ada musik yang sedang diputar", "info");
       return;
     }
-
     if (isPlaying) {
       currentAudio.pause();
       isPlaying = false;
       this.updatePlayPauseIcon(false);
-      showToast("⏸️ Musik dijeda", "info");
-    } else {
-      currentAudio.play().catch(e => console.error("Play failed:", e));
-      isPlaying = true;
-      this.updatePlayPauseIcon(true);
-      showToast("▶️ Musik dilanjutkan", "info");
+      showToast("Musik dijeda", "info");
+      return;
     }
+    const seq = ++playSeq;
+    const audio = currentAudio;
+    try {
+      await audio.play();
+    } catch (e) {
+      if (seq !== playSeq) return;
+      console.error("Play failed:", e);
+      isPlaying = false;
+      this.updatePlayPauseIcon(false);
+      showToast("Gagal melanjutkan musik, coba lagi.", "error");
+      return;
+    }
+    if (seq !== playSeq) return;
+    isPlaying = true;
+    this.updatePlayPauseIcon(true);
+    showToast("Musik dilanjutkan", "info");
   },
 
   updateUI(musicName) {
     const label = document.getElementById("currentMusicLabel");
-    const playPauseBtn = document.getElementById("musicPlayPauseBtn");
-    const stopBtn = document.getElementById("musicStopBtn");
-    const volumeControl = document.getElementById("volumeControl");
-
     if (label) label.innerText = musicName;
-    if (playPauseBtn) playPauseBtn.classList.remove("hidden");
-    if (stopBtn) stopBtn.classList.remove("hidden");
-    if (volumeControl) volumeControl.classList.remove("hidden");
-
+    document.getElementById("musicPlayPauseBtn")?.classList.remove("hidden");
+    document.getElementById("musicStopBtn")?.classList.remove("hidden");
+    document.getElementById("volumeControl")?.classList.remove("hidden");
     this.updatePlayPauseIcon(true);
   },
 
   resetUI() {
     const label = document.getElementById("currentMusicLabel");
-    const playPauseBtn = document.getElementById("musicPlayPauseBtn");
-    const stopBtn = document.getElementById("musicStopBtn");
-    const volumeControl = document.getElementById("volumeControl");
-
     if (label) label.innerText = "Belum ada musik diputar";
-    if (playPauseBtn) playPauseBtn.classList.add("hidden");
-    if (stopBtn) stopBtn.classList.add("hidden");
-    if (volumeControl) volumeControl.classList.add("hidden");
+    document.getElementById("musicPlayPauseBtn")?.classList.add("hidden");
+    document.getElementById("musicStopBtn")?.classList.add("hidden");
+    document.getElementById("volumeControl")?.classList.add("hidden");
+    this.updatePlayPauseIcon(false);
   },
 
   updatePlayPauseIcon(playing) {
     const playPauseBtn = document.getElementById("musicPlayPauseBtn");
     if (playPauseBtn) {
-      playPauseBtn.innerHTML = playing ? '<i class="fa-solid fa-pause text-xs"></i>' : '<i class="fa-solid fa-play text-xs"></i>';
+      playPauseBtn.innerHTML = playing ? '<i class="fa-solid fa-pause text-xs" aria-hidden="true"></i>' : '<i class="fa-solid fa-play text-xs" aria-hidden="true"></i>';
     }
   }
 };
