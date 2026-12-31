@@ -5,6 +5,7 @@ import { showToast, showTaskCompleteToast } from "../utils/toast";
 import { getNotificationSettings } from "../utils/appSettings";
 import { todayKey, dateKeyFromValue, daysUntilDeadline } from "../utils/dateLocal";
 import { Dashboard } from "./dashboard";
+import { askDeleteConfirmation } from "../utils/confirmDelete";
 
 const TASKS_COLLECTION = collection(db, "tasks");
 
@@ -266,7 +267,15 @@ export const TaskManager = {
   // klik yang sama, form langsung bersih, addDoc jalan di latar belakang.
   // ID sementara diganti ID asli di posisi yang sama. Return promise
   // selesai sesudah sinkron beres, true bila berhasil.
-  add(e) {
+  // Jalur Tangkap cepat: judul dari teks tangkapan, deadline hari ini,
+  // prioritas sedang. Memakai jalur tambah optimistis yang sama persis.
+  addFromCapture(text) {
+    const title = String(text || "").trim().slice(0, 500);
+    if (!title) return Promise.resolve(false);
+    return this.add(null, { title, deadline: todayKey(), priority: "medium", fromCapture: true });
+  },
+
+  add(e, override = null) {
     e?.preventDefault?.();
     const user = AppState.currentUser;
     if (!user) {
@@ -277,9 +286,9 @@ export const TaskManager = {
     const input = document.getElementById("taskInput");
     const deadline = document.getElementById("taskDeadline");
     const prioritySelect = document.getElementById("taskPriority");
-    const priority = prioritySelect?.value || "medium";
-    const title = input?.value.trim() || "";
-    const deadlineValue = deadline?.value || "";
+    const priority = override?.priority || prioritySelect?.value || "medium";
+    const title = override?.title || input?.value.trim() || "";
+    const deadlineValue = override?.deadline || deadline?.value || "";
 
     if (!title || !deadlineValue) {
       // Submit kedua dari klik ganda tiba sesudah form dibersihkan oleh
@@ -325,12 +334,16 @@ export const TaskManager = {
 
     // Terapkan sekarang, jangan tunggu jaringan.
     AppState.tasks.push(task);
-    if (input) input.value = "";
-    if (deadline) deadline.value = "";
-    if (prioritySelect) prioritySelect.value = "medium";
+    if (!override) {
+      if (input) input.value = "";
+      if (deadline) deadline.value = "";
+      if (prioritySelect) prioritySelect.value = "medium";
+    }
     this.render();
     Dashboard.update();
-    showToast("Tugas berhasil ditambahkan!");
+    showToast(override?.fromCapture
+      ? "Tugas dibuat dari tangkapan, deadline hari ini."
+      : "Tugas berhasil ditambahkan!");
 
     const sync = (async () => {
       try {
@@ -403,7 +416,9 @@ export const TaskManager = {
         this.render();
         Dashboard.update();
 
-        if (!wasDeleted) {
+        if (!wasDeleted && override?.fromCapture) {
+          showToast("Gagal membuat tugas dari tangkapan.", "error");
+        } else if (!wasDeleted) {
           const formUntouched =
             !(input?.value.trim()) &&
             !(deadline?.value) &&
@@ -620,6 +635,19 @@ export const TaskManager = {
   // jalan di latar belakang tanpa load() atau cleanup sesudahnya. Bila
   // gagal, tugas dikembalikan ke posisi semula. Return promise selesai
   // sesudah sinkron hapus beres, true bila berhasil.
+  // Konfirmasi dulu sebelum hapus. Batal berarti tidak ada yang
+  // berubah dan tidak ada permintaan yang dikirim.
+  async confirmDelete(id) {
+    const task = findTask(id);
+    if (!task) return false;
+    const ok = await askDeleteConfirmation({
+      title: "Hapus tugas ini?",
+      itemName: task.title,
+    });
+    if (!ok) return false;
+    return this.delete(task.id);
+  },
+
   delete(id) {
     const task = findTask(id);
     if (!task) return Promise.resolve(false);
@@ -826,7 +854,7 @@ export const TaskManager = {
               ?.focus({ preventScroll: true });
           });
         } else if (action === "delete") {
-          el.addEventListener("click", () => this.delete(taskId));
+          el.addEventListener("click", () => this.confirmDelete(taskId));
         } else if (action === "reminder") {
           el.addEventListener("click", async () => {
             const task = findTask(taskId);

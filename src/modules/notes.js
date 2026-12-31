@@ -5,6 +5,7 @@ import { showToast } from "../utils/toast";
 import { todayKey } from "../utils/dateLocal";
 import { Dashboard } from "./dashboard";
 import { activateModalFocus, deactivateModalFocus } from "../utils/modalFocus";
+import { askDeleteConfirmation } from "../utils/confirmDelete";
 
 const NOTES_COLLECTION = collection(db, "notes");
 
@@ -260,7 +261,29 @@ export const NoteManager = {
     });
   },
 
-  addNote(noteData) {
+  // Jalur Tangkap cepat: judul dari baris pertama teks, isi utuh,
+  // tag Tangkapan. Memakai jalur tambah optimistis yang sama persis.
+  addFromCapture(text) {
+    const user = AppState.currentUser;
+    if (!user) {
+      showToast("Login dulu!", "error");
+      return Promise.resolve(false);
+    }
+    const content = String(text || "").trim();
+    if (!content) return Promise.resolve(false);
+    const firstLine = content.split("\n")[0].trim();
+    const title = firstLine.length > 120 ? `${firstLine.slice(0, 117)}...` : firstLine;
+    return this.addNote({
+      title,
+      tag: "Tangkapan",
+      content,
+      userId: user.uid,
+      date: new Date().toLocaleDateString("id-ID"),
+      timestamp: Date.now()
+    }, { fromCapture: true });
+  },
+
+  addNote(noteData, options = {}) {
     const captured = captureSession();
     const tempId = makeTempId();
     const note = { id: tempId, ...noteData };
@@ -286,6 +309,9 @@ export const NoteManager = {
     saveActivityLog();
     this.render();
     Dashboard.update();
+    if (options.fromCapture) {
+      showToast("Catatan dibuat dari tangkapan.", "success");
+    }
 
     const sync = (async () => {
       try {
@@ -312,8 +338,10 @@ export const NoteManager = {
         if (!isSessionCurrent(captured)) return true;
         this.render();
         Dashboard.update();
-        showToast("Catatan berhasil ditambahkan!");
-        this.closeModal();
+        if (!options.fromCapture) {
+          showToast("Catatan berhasil ditambahkan!");
+          this.closeModal();
+        }
         return true;
       } catch (error) {
         entry.failed = true;
@@ -341,7 +369,9 @@ export const NoteManager = {
         this.render();
         Dashboard.update();
         if (!wasDeleted) {
-          showToast("Gagal menyimpan catatan, catatan ditarik dari daftar.", "error");
+          showToast(options.fromCapture
+            ? "Gagal membuat catatan dari tangkapan."
+            : "Gagal menyimpan catatan, catatan ditarik dari daftar.", "error");
         }
         return false;
       }
@@ -414,6 +444,17 @@ export const NoteManager = {
 
     entry.chain = sync;
     return sync;
+  },
+
+  async confirmDelete(id) {
+    const note = findNote(id);
+    if (!note) return false;
+    const ok = await askDeleteConfirmation({
+      title: "Hapus catatan ini?",
+      itemName: note.title,
+    });
+    if (!ok) return false;
+    return this.delete(note.id);
   },
 
   delete(id) {
@@ -570,7 +611,7 @@ Diekspor dari Co-Dash
           if (action === "share") this.share(noteId);
           else if (action === "edit") this.openModal(noteId);
           else if (action === "export") this.export(noteId);
-          else if (action === "delete") this.delete(noteId);
+          else if (action === "delete") this.confirmDelete(noteId);
         });
       });
     }

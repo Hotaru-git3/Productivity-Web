@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Co-Dash, dashboard produktivitas mahasiswa: rutinitas, tugas, catatan, asisten AI, dan alat fokus." />
+  <meta name="description" content="Co-Dash, dashboard produktivitas mahasiswa: rutinitas, tugas, catatan, dan alat fokus." />
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f8fa" />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e171c" />
   <title>Co-Dash | Productivity Dashboard</title>
@@ -159,8 +159,9 @@
           <button type="button" onclick="window.app.switchTab('notes')" style="--drawer-i:3" class="nav-btn" data-tab="notes">
             <i class="fa-solid fa-book" aria-hidden="true"></i> Catatan
           </button>
-          <button type="button" onclick="window.app.switchTab('chat')" style="--drawer-i:4" class="nav-btn" data-tab="chat">
-            <i class="fa-solid fa-comments" aria-hidden="true"></i> Asisten AI
+          <button type="button" onclick="window.app.switchTab('capture')" style="--drawer-i:4" class="nav-btn" data-tab="capture">
+            <i class="fa-solid fa-bolt" aria-hidden="true"></i> Tangkap cepat
+            <span id="captureNavCount" class="capture-count ml-auto hidden" aria-hidden="true">0</span>
           </button>
           <button type="button" onclick="window.app.switchTab('tools')" style="--drawer-i:5" class="nav-btn" data-tab="tools">
             <i class="fa-solid fa-toolbox" aria-hidden="true"></i> Alat
@@ -194,12 +195,13 @@
           <span class="text-sm">Menu</span>
         </button>
 
-        <div class="relative hidden min-w-0 flex-1 md:block md:max-w-md">
+        <div class="relative hidden min-w-0 flex-1 md:block md:max-w-xl">
           <label class="sr-only" for="globalSearch">Cari catatan</label>
           <i class="fa-solid fa-magnifying-glass pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted" aria-hidden="true"></i>
           <input type="search" id="globalSearch" placeholder="Cari catatan, tekan /" class="field !pl-9" />
         </div>
 
+        <!-- Avatar profil di pinggir kanan header, sejajar pencarian. -->
         <div class="relative ml-auto">
           <button id="profileMenuBtn" type="button" aria-label="Menu profil" aria-haspopup="true" aria-expanded="false"
             class="flex min-h-[44px] items-center gap-2 rounded-[11px] px-2 hover:bg-surface-2">
@@ -235,14 +237,19 @@
       <div class="min-h-0 flex-1 overscroll-contain" id="content-area" tabindex="-1">
         <!-- MENU DASHBOARD -->
         <section id="dashboard" class="tab-content mx-auto w-full max-w-5xl animate-fade-in">
-          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
+          <div class="mb-5 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+            <div class="min-w-0">
               <p id="dateDisplay" class="text-sm font-medium text-muted">Memuat tanggal...</p>
               <h2 id="welcomeText" class="mt-0.5 text-2xl font-extrabold tracking-tight">Halo</h2>
             </div>
-            <div id="weatherDisplay" class="sm:text-right">
-              <span class="text-xs text-muted">Memeriksa cuaca...</span>
-            </div>
+            <button type="button" id="captureDashboardBtn" data-open-capture
+              class="btn-secondary !min-h-[44px] w-full shrink-0 justify-center px-3.5 sm:w-auto"
+              aria-label="Tangkap cepat, pintasan Ctrl K" title="Tangkap cepat (Ctrl K)">
+              <i class="fa-solid fa-bolt" aria-hidden="true"></i>
+              <span>Tangkap cepat</span>
+              <span id="captureDashboardCount" class="capture-count hidden" aria-hidden="true">0</span>
+              <kbd class="capture-kbd hidden sm:inline-block" aria-hidden="true">Ctrl K</kbd>
+            </button>
           </div>
 
           <div class="space-y-4 lg:space-y-5">
@@ -373,47 +380,18 @@
           <div id="notesGrid" class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"></div>
         </section>
 
-        <!-- MENU ASISTEN AI -->
-        <section id="chat" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
-          <div class="card chat-panel flex flex-col overflow-hidden">
-            <div class="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
-              <div class="flex items-center gap-3">
-                <span class="logo-mark h-10 w-10" aria-hidden="true"><i class="fa-solid fa-comments"></i></span>
-                <div>
-                  <h2 class="font-bold leading-tight">Asisten AI</h2>
-                  <p class="flex items-center gap-1.5 text-xs font-medium text-muted">
-                    <span class="status-dot" aria-hidden="true"></span> Online
-                  </p>
-                </div>
-              </div>
-              <button type="button" onclick="window.chatManager.clearHistory()" class="btn-secondary px-3 text-sm" title="Bersihkan riwayat chat">
-                <i class="fa-solid fa-broom" aria-hidden="true"></i>
-                <span class="hidden sm:inline">Bersihkan</span>
-              </button>
+        <!-- MENU TANGKAP CEPAT -->
+        <section id="capture" class="tab-content mx-auto hidden w-full max-w-5xl animate-fade-in">
+          <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 class="text-2xl font-extrabold tracking-tight">Tangkap cepat</h2>
+              <p class="mt-0.5 text-sm text-muted">Kotak masuk buat hal yang belum sempat dirapikan. <span id="captureSummary">Tidak ada tangkapan yang menunggu.</span></p>
             </div>
-            <div id="chatBox" class="flex-1 overflow-y-auto p-4 sm:p-5" aria-live="polite"></div>
-            <div class="border-t border-line bg-surface p-3 sm:p-4">
-              <div id="imagePreviewContainer" class="relative mb-2 hidden">
-                <img id="imagePreview" class="hidden h-12 rounded-[11px] border border-line object-cover" alt="Pratinjau lampiran" />
-                <button type="button" id="removeImageBtn" aria-label="Hapus lampiran"
-                  class="absolute -right-2 -top-2 hidden h-7 w-7 items-center justify-center rounded-full bg-danger text-xs font-bold text-on-danger">
-                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-                </button>
-              </div>
-              <form id="chatForm" class="flex items-center gap-2">
-                <input type="file" id="fileInput" accept="image/*,text/plain" class="sr-only" />
-                <label for="fileInput" aria-label="Lampirkan file" title="Lampirkan file"
-                  class="icon-btn border border-line-strong bg-surface">
-                  <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
-                </label>
-                <label class="sr-only" for="chatInput">Pesan untuk asisten AI</label>
-                <input type="text" id="chatInput" placeholder="Tanya materi kuliah..." class="field flex-1" required />
-                <button type="submit" aria-label="Kirim pesan" class="btn-primary !px-3.5">
-                  <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
-                </button>
-              </form>
-            </div>
+            <button type="button" data-open-capture class="btn-primary w-full sm:w-auto">
+              <i class="fa-solid fa-bolt" aria-hidden="true"></i> Tangkap
+            </button>
           </div>
+          <div id="captureList" class="space-y-3"></div>
         </section>
 
         <!-- MENU ALAT -->
@@ -424,23 +402,22 @@
           </div>
 
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:gap-5">
-            <div class="card min-w-0 p-5 sm:p-6">
-              <h3 class="font-bold">Pomodoro</h3>
-              <p class="mt-0.5 text-sm text-muted">Fokus 25 menit, istirahat 5 menit.</p>
-              <p class="timer-display my-5 text-center text-6xl font-bold" id="pomodoroDisplay">25:00</p>
+            <div class="card flex min-w-0 flex-col items-center justify-center p-5 text-center sm:p-6">
+              <h3 class="text-sm font-bold text-primary">Pomodoro</h3>
+              <p class="mt-1 text-sm text-muted">Fokus 25 menit, istirahat 5 menit.</p>
+              <p class="timer-display my-7 text-7xl font-bold leading-none" id="pomodoroDisplay">25:00</p>
               <div class="flex flex-wrap justify-center gap-2">
-                <button type="button" id="pomodoroStart" class="btn-primary px-6">
+                <button type="button" id="pomodoroStart" class="btn-primary min-w-32 px-6">
                   <i class="fa-solid fa-play" aria-hidden="true"></i> Mulai
                 </button>
-                <button type="button" id="pomodoroReset" class="btn-secondary px-6">
+                <button type="button" id="pomodoroReset" class="btn-secondary min-w-32 px-6">
                   <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reset
                 </button>
                 <button type="button" id="stopAlarmBtn" class="btn-danger hidden px-5">
                   <i class="fa-solid fa-bell-slash" aria-hidden="true"></i> Matikan alarm
                 </button>
               </div>
-
-              <div class="mt-6 border-t border-line pt-5">
+              <div class="mt-6 w-full border-t border-line pt-5 text-left">
                 <h4 class="mb-3 text-sm font-bold">Musik belajar</h4>
                 <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   <button type="button" onclick="window.music.play('lofi')" class="music-btn">
@@ -484,17 +461,13 @@
             </div>
 
             <div class="card flex min-w-0 flex-col p-5 text-center sm:p-6">
-              <div class="flex flex-1 flex-col items-center justify-center py-6">
+              <div class="flex flex-1 flex-col items-center justify-center py-3">
                 <p class="text-sm font-bold text-primary">Kata hari ini</p>
                 <h3 id="jpKanji" class="mt-3 text-5xl font-extrabold leading-tight">勉強</h3>
                 <p id="jpRomaji" class="mt-2 text-sm text-muted">(benkyou) - belajar</p>
                 <p class="mx-auto mt-4 max-w-xs text-sm text-muted">Satu kata per hari, nempel pelan-pelan.</p>
               </div>
-              <div class="grid grid-cols-2 divide-x divide-line border-t border-line pt-4">
-                <div>
-                  <p class="stat-value text-primary" id="streakCount">0</p>
-                  <p class="mt-0.5 text-xs font-medium text-muted">Hari beruntun aktif</p>
-                </div>
+              <div class="border-t border-line pt-4">
                 <div>
                   <p class="stat-value" id="todayTasksDone">0</p>
                   <p class="mt-0.5 text-xs font-medium text-muted">Tugas selesai hari ini</p>
@@ -535,6 +508,55 @@
         </button>
       </nav>
     </main>
+
+    <!-- PANEL TANGKAP CEPAT -->
+    <div id="captureModal" class="modal-backdrop fixed inset-0 z-[100] hidden items-end justify-center p-0 sm:items-center sm:p-4"
+      role="dialog" aria-modal="true" aria-labelledby="captureModalTitle">
+      <div class="modal-panel capture-modal-panel w-full max-w-2xl p-5 animate-fade-in sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h3 id="captureModalTitle" class="text-lg font-bold">Tangkap cepat</h3>
+            <p class="mt-0.5 text-sm text-muted">Tulis dulu, rapikan nanti. Ctrl Enter untuk simpan.</p>
+          </div>
+          <button type="button" id="captureCloseBtn" class="icon-btn -mr-2 -mt-2" aria-label="Tutup panel tangkap cepat">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+          </button>
+        </div>
+        <form id="captureForm" class="space-y-4">
+          <div>
+            <label class="label" for="captureText">Tangkapan</label>
+            <textarea id="captureText" rows="4" maxlength="1000" class="field resize-none"
+              placeholder="Contoh: tanya dosen soal revisi laporan"></textarea>
+            <p id="captureCharCount" class="mt-1 text-right text-xs text-muted">0 dari 1000 karakter</p>
+          </div>
+          <fieldset>
+            <legend class="label">Tujuan</legend>
+            <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tujuan tangkapan">
+              <label class="capture-destination">
+                <input type="radio" name="captureDestination" value="inbox" class="sr-only" checked />
+                <i class="fa-solid fa-inbox" aria-hidden="true"></i>
+                <span>Kotak masuk</span>
+              </label>
+              <label class="capture-destination">
+                <input type="radio" name="captureDestination" value="task" class="sr-only" />
+                <i class="fa-solid fa-list-check" aria-hidden="true"></i>
+                <span>Tugas</span>
+              </label>
+              <label class="capture-destination">
+                <input type="radio" name="captureDestination" value="note" class="sr-only" />
+                <i class="fa-solid fa-book" aria-hidden="true"></i>
+                <span>Catatan</span>
+              </label>
+            </div>
+            <p id="captureDestinationHint" class="mt-2 text-xs text-muted">Masuk kotak masuk, dirapikan nanti dari menu Tangkap cepat.</p>
+          </fieldset>
+          <div class="flex gap-3 pt-1">
+            <button type="button" id="captureCancelBtn" class="btn-secondary flex-1">Batal</button>
+            <button type="submit" class="btn-primary flex-1">Simpan</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- MODAL CATATAN -->
     <div id="noteModal" class="modal-backdrop fixed inset-0 z-[100] hidden items-center justify-center p-4"
@@ -626,16 +648,17 @@
     </div>
 
     <!-- MODAL KONFIRMASI HAPUS -->
-    <div id="confirmModal" class="modal-backdrop fixed inset-0 z-[60] hidden items-center justify-center p-4"
-      role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div id="confirmModal" class="modal-backdrop confirm-center fixed inset-0 z-[110] hidden items-center justify-center p-4"
+      role="alertdialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalMessage">
       <div class="modal-panel w-full max-w-xs p-6 text-center animate-fade-in">
         <div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-danger-soft text-danger" aria-hidden="true">
           <i class="fa-solid fa-trash-can"></i>
         </div>
-        <h3 id="confirmModalTitle" class="text-lg font-bold">Yakin mau hapus?</h3>
-        <p class="mt-1 text-sm text-muted">Data yang sudah dihapus tidak bisa balik lagi.</p>
+        <h3 id="confirmModalTitle" class="text-lg font-bold">Hapus ini?</h3>
+        <p id="confirmModalItem" class="mx-auto mt-2 hidden max-w-full truncate rounded-lg bg-surface-2 px-3 py-2 text-sm font-semibold"></p>
+        <p id="confirmModalMessage" class="mt-2 text-sm text-muted">Tindakan ini tidak bisa dibatalkan.</p>
         <div class="mt-5 flex gap-3">
-          <button type="button" onclick="window.confirmModal.close()" class="btn-secondary flex-1">Batal</button>
+          <button type="button" id="confirmCancelBtn" class="btn-secondary flex-1">Batal</button>
           <button type="button" id="confirmDeleteBtn" class="btn-danger flex-1">Hapus</button>
         </div>
       </div>

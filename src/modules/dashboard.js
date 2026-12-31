@@ -1,7 +1,7 @@
 import { AppState } from "./state";
 import {
   todayKey, addDaysToKey, dateKeyFromValue, daysUntilDeadline,
-  deadlineLabel, formatDateKeyId, isScheduledOnDay, routineStreak
+  deadlineLabel, formatDateKeyId, isScheduledOnDay
 } from "../utils/dateLocal";
 
 export const Dashboard = {
@@ -232,12 +232,7 @@ showHeatmapDetail(dateStr, count, targetBox) {
 },
 
   updateMiniStats() {
-    const streakCount = document.getElementById("streakCount");
     const todayTasksDone = document.getElementById("todayTasksDone");
-
-    if (streakCount) {
-      streakCount.innerText = this.getStreak();
-    }
 
     if (todayTasksDone) {
       const today = todayKey();
@@ -249,16 +244,6 @@ showHeatmapDetail(dateStr, count, targetBox) {
     }
   },
 
-  getStreak() {
-    let streak = 0;
-    const today = todayKey();
-    for (let i = 0; i < 365; i++) {
-      const dateStr = addDaysToKey(today, -i);
-      if (AppState.activityLog[dateStr] > 0) streak++;
-      else if (i > 0) break;
-    }
-    return streak;
-  },
 
   updateRoutineWidget() {
     const container = document.getElementById("routineWidget");
@@ -306,7 +291,6 @@ if (upcoming.length > 0) {
             <p class="text-xs text-muted mt-0.5">
               <i class="fa-regular fa-clock" aria-hidden="true"></i> ${escapeHtml(r.startTime || '??:??')} - ${escapeHtml(r.endTime || '??:??')}
             </p>
-            ${routineStreak(r.history, r.days) > 0 ? `<p class="mt-0.5 text-xs font-medium text-warning"><i class="fa-solid fa-fire" aria-hidden="true"></i> ${escapeHtml(routineStreak(r.history, r.days))} hari beruntun</p>` : ''}
           </div>
         </div>
       </button>

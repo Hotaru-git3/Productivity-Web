@@ -1,7 +1,9 @@
-# Persiapan deploy Co-Dash ke Cloudflare Pages
+# Deploy Co-Dash ke Cloudflare Pages
 
-Catatan ini persiapan saja. Belum ada deploy, DNS, atau perubahan
-akun yang dilakukan dari repo ini.
+Co-Dash live di `productivity.iamdane.me` lewat project Cloudflare
+Pages `co-dash`, terhubung ke repo ini branch `main`. Push ke `main`
+men-deploy otomatis, jadi perubahan lokal baru live sesudah commit
+dan push disetujui.
 
 ## Pengaturan build
 
@@ -10,17 +12,16 @@ akun yang dilakukan dari repo ini.
 - Root directory: kosong, repo ini akarnya.
 - `public/_redirects` berisi fallback SPA `/* /index.html 200`
   supaya alamat bersih seperti `/settings` tetap membuka aplikasi
-  saat refresh atau dibuka langsung. Aset statis dan musik yang
-  memang ada di output tetap dilayani sebagai file.
-- `public/_routes.json` membatasi Pages Function hanya ke `/api/*`.
-- Proxy chat produksi: `functions/api/chat.js` di alamat `/api/chat`.
+  saat refresh atau dibuka langsung. Aset statis yang memang ada
+  di output tetap dilayani sebagai file.
+- Tidak ada Pages Function dan tidak ada rahasia server. Aplikasi
+  ini murni klien plus Firebase.
 
-## Environment variable yang dipasang di Cloudflare Pages
+## Environment variable di Cloudflare Pages
 
 Nama saja, nilai dipasang manual di dashboard Cloudflare dan tidak
-pernah ditulis ke repo.
-
-Publik untuk klien, ikut bundle dan memang dirancang begitu:
+pernah ditulis ke repo. Semuanya publik untuk klien, ikut bundle
+dan memang dirancang begitu:
 
 - `VITE_FIREBASE_API_KEY`
 - `VITE_FIREBASE_AUTH_DOMAIN`
@@ -29,36 +30,29 @@ Publik untuk klien, ikut bundle dan memang dirancang begitu:
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_FIREBASE_APP_ID`
 - `VITE_FIREBASE_MEASUREMENT_ID`
-- `VITE_WEATHER_API_URL`
-- `VITE_GEO_API_URL`
 
-Rahasia server, hanya dibaca Pages Function:
+`vite.config.js` membatasi env yang boleh masuk klien hanya ke
+awalan Firebase di atas, supaya kunci lama apa pun
+yang masih ada di `.env` lokal tidak ikut terlayani ke browser dev.
 
-- `NVIDIA_API_KEY`
+## Catatan pensiun
 
-Jangan pasang `VITE_NVIDIA_API_KEY` di Cloudflare. Awalan `VITE_`
-berarti nilainya ikut masuk bundle klien. Nama lama itu hanya masih
-diterima proxy dev lokal di `vite.config.js` supaya `.env` lokal
-yang sudah ada tetap jalan. Di lokal, nama yang dianjurkan juga
-`NVIDIA_API_KEY`.
+Fitur Asisten AI, streak, dan lokasi beserta cuaca dicabut atas keputusan
+Zidane pada 31 Desember 2026. Pemutar musik belajar sempat dicabut
+lalu dikembalikan atas keputusan Zidane di hari yang sama. Proxy AI, fungsi server, dan jalur
+hosting lama ikut dihapus dari repo. Data lama pengguna di
+Firestore tidak dihapus dari sisi klien, dan hapus data di
+Pengaturan tetap membersihkannya. Site hosting lama di luar repo
+belum dipensiunkan, itu keputusan terpisah. Dua variabel env
+cuaca dan geo yang sempat terpasang di dashboard Cloudflare
+sudah tidak dipakai dan bisa dihapus dari sana sesudah deploy.
 
-## Jalur lama Netlify
+## Tangkap cepat
 
-`netlify/functions/chat-proxy.js` dan `netlify.toml` sengaja belum
-dihapus. Keduanya jalur lama yang pensiun sesudah deploy Cloudflare
-terbukti: alamat bersih, refresh tiap menu, chat lewat `/api/chat`,
-dan domain kustom semuanya jalan. Sesudah terbukti, hapus keduanya
-di commit terpisah.
-
-## Urutan deploy nanti, sesudah disetujui
-
-1. Commit dan push perubahan routing ini.
-2. Buat atau hubungkan project Cloudflare Pages ke repo, isi
-   pengaturan build dan environment variable di atas.
-3. Deploy pratinjau, uji alamat bersih, refresh, hash lama, chat,
-   login Google, dan cuaca di alamat pratinjau.
-4. Tambahkan domain kustom `productivity.iamdane.me` di Cloudflare
-   Pages dan pindahkan DNS-nya dari Netlify.
-5. Daftarkan domain baru itu sebagai authorized domain Firebase
-   Authentication bila belum ada.
-6. Sesudah terbukti, pensiunkan Netlify dan hapus jalur lamanya.
+Tangkap cepat memakai koleksi Firestore `captures` dengan field
+`text`, `userId`, dan `createdAt`. Aturan keamanan Firestore harus
+mengizinkan pengguna terautentikasi membaca, membuat, dan menghapus
+dokumen `captures` miliknya sendiri, pola yang sama dengan koleksi
+tugas dan catatan. Bila aturan menolak koleksi baru ini, kotak masuk
+gagal dimuat dan aplikasi menampilkan pesan yang menyebut koleksi
+`captures`.

@@ -2,8 +2,9 @@ import { db } from "../firebase";
 import { collection, addDoc, getDocs, updateDoc, deleteDoc, doc, query, where } from "firebase/firestore";
 import { AppState, captureSession, isSessionCurrent, saveActivityLog } from "./state";
 import { showToast } from "../utils/toast";
-import { todayKey, isScheduledOnDay, routineStreak, routineCompletionRate } from "../utils/dateLocal";
+import { todayKey, isScheduledOnDay, routineCompletionRate } from "../utils/dateLocal";
 import { activateModalFocus, deactivateModalFocus } from "../utils/modalFocus";
+import { askDeleteConfirmation } from "../utils/confirmDelete";
 
 const ROUTINES_COLLECTION = collection(db, "routines");
 
@@ -146,7 +147,6 @@ function mergeFetchedRoutines(fetchedRoutines, fetchStartedAt = 0) {
     ensureHistory(merged);
     if (local && pendingToggles.has(fetched.id)) {
       merged.history = ensureHistory(local);
-      merged.streak = local.streak;
       merged.lastCompleted = local.lastCompleted;
     }
     if (local && pendingEdits.has(fetched.id)) {
@@ -268,7 +268,6 @@ export const RoutineManager = {
     const routine = {
       id: tempId,
       ...fields,
-      streak: 0,
       lastCompleted: null,
       history: {},
       userId: user.uid,
@@ -299,8 +298,7 @@ export const RoutineManager = {
           title: fields.title,
           startTime: fields.startTime,
           endTime: fields.endTime,
-          streak: 0,
-          lastCompleted: null,
+              lastCompleted: null,
           history: {},
           userId: user.uid,
           createdAt: routine.createdAt
@@ -362,7 +360,7 @@ export const RoutineManager = {
     return sync;
   },
 
-  // Centang optimistis penuh: history, streak, Dashboard, dan catatan
+  // Centang optimistis penuh: history, Dashboard, dan catatan
   // aktivitas berubah pada klik yang sama. Gagal rollback penuh ke keadaan
   // terkonfirmasi server. Rutinitas lama tanpa history diberi default aman.
   toggle(id) {
@@ -385,7 +383,6 @@ export const RoutineManager = {
         active: 0,
         serverState: {
           history: { ...history },
-          streak: routine.streak || 0,
           lastCompleted: routine.lastCompleted ?? null
         },
         serverContribution: cloneContribution(inferred),
@@ -400,7 +397,6 @@ export const RoutineManager = {
 
     history[today] = newCompleted;
     if (newCompleted) routine.lastCompleted = today;
-    routine.streak = this.calculateStreak(history, routine.days);
 
     const newContribution = newCompleted ? { date: today, counted: true } : null;
     applyContributionDiff(entry.currentContribution, newContribution);
@@ -413,7 +409,6 @@ export const RoutineManager = {
     const payload = {
       history: { ...history },
       lastCompleted: routine.lastCompleted ?? null,
-      streak: routine.streak
     };
 
     const sync = entry.chain
@@ -423,7 +418,6 @@ export const RoutineManager = {
         await updateDoc(doc(db, "routines", realId), payload);
         entry.serverState = {
           history: { ...payload.history },
-          streak: payload.streak,
           lastCompleted: payload.lastCompleted
         };
         entry.serverContribution = cloneContribution(newContribution);
@@ -439,7 +433,6 @@ export const RoutineManager = {
           const current = findRoutine(currentId);
           if (current) {
             current.history = { ...entry.serverState.history };
-            current.streak = entry.serverState.streak;
             current.lastCompleted = entry.serverState.lastCompleted;
           }
           applyContributionDiff(entry.currentContribution, entry.serverContribution);
@@ -545,6 +538,17 @@ export const RoutineManager = {
     return sync;
   },
 
+  async confirmDelete(id) {
+    const routine = findRoutine(id);
+    if (!routine) return false;
+    const ok = await askDeleteConfirmation({
+      title: "Hapus rutinitas ini?",
+      itemName: routine.title,
+    });
+    if (!ok) return false;
+    return this.delete(routine.id);
+  },
+
   delete(id) {
     const routine = findRoutine(id);
     if (!routine) return Promise.resolve(false);
@@ -576,7 +580,6 @@ export const RoutineManager = {
       pendingDeletes.delete(currentId);
       if (toggleEntry) {
         routine.history = { ...toggleEntry.serverState.history };
-        routine.streak = toggleEntry.serverState.streak;
         routine.lastCompleted = toggleEntry.serverState.lastCompleted;
         applyContributionDiff(toggleEntry.currentContribution, toggleEntry.serverContribution);
         toggleEntry.currentContribution = cloneContribution(toggleEntry.serverContribution);
@@ -595,9 +598,6 @@ export const RoutineManager = {
     return sync;
   },
 
-  calculateStreak(history, days) {
-    return routineStreak(history, days);
-  },
 
   getCompletionRate(history, days) {
     return routineCompletionRate(history, days);
@@ -683,11 +683,6 @@ export const RoutineManager = {
                   <span class="flex items-center gap-1">
                     <i class="fa-regular fa-calendar" aria-hidden="true"></i> ${escapeHtml(daysDisplay)}
                   </span>
-                  ${this.calculateStreak(routine.history, routine.days) > 0 ? `
-                    <span class="chip chip-warning">
-                      <i class="fa-solid fa-fire" aria-hidden="true"></i> ${escapeHtml(this.calculateStreak(routine.history, routine.days))} hari beruntun
-                    </span>
-                  ` : ""}
                 </div>
               </div>
             </div>
@@ -774,7 +769,7 @@ export const RoutineManager = {
       } else if (action === "edit") {
         el.addEventListener("click", () => this.openEditModal(routineId));
       } else if (action === "delete") {
-        el.addEventListener("click", () => this.delete(routineId));
+        el.addEventListener("click", () => this.confirmDelete(routineId));
       } else if (action === "add") {
         el.addEventListener("click", () => this.openAddModal());
       }

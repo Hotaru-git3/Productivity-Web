@@ -3,10 +3,8 @@ import { AuthManager } from "./modules/auth";
 import { UI } from "./modules/ui";
 import { TaskManager } from "./modules/tasks";
 import { NoteManager } from "./modules/notes";
-import { ChatManager } from "./modules/chat";
 import { Dashboard } from "./modules/dashboard";
 import { Pomodoro } from "./modules/pomodoro";
-import { MusicPlayer } from "./modules/music";
 import { NotificationManager } from "./modules/notifications";
 import { AppState, captureSession, isSessionCurrent, saveActivityLog } from "./modules/state";
 import { getNotificationSettings } from "./utils/appSettings";
@@ -15,7 +13,10 @@ import { RoutineManager } from "./modules/routines";
 import { ProfileManager } from "./modules/profile";
 import { SettingsManager } from "./modules/settings";
 import { StudyTracker } from "./modules/studyTracker";
+import { CaptureManager } from "./modules/capture";
+import { MusicPlayer } from "./modules/music";
 import { activateModalFocus, deactivateModalFocus } from "./utils/modalFocus";
+import { closeDeleteConfirmation } from "./utils/confirmDelete";
 
 // Expose globally for HTML onclick handlers
 window.app = { switchTab: (tab) => UI.switchTab(tab) };
@@ -23,8 +24,6 @@ window.auth = AuthManager;
 window.taskManager = TaskManager;
 window.taskManager.updatePriority = TaskManager.updatePriority.bind(TaskManager);
 window.noteManager = NoteManager;
-window.chatManager = ChatManager;
-window.music = MusicPlayer;
 window.pomodoro = Pomodoro;
 window.NotificationManager = NotificationManager;
 window.showToast = showToast;
@@ -34,6 +33,8 @@ window.Dashboard = Dashboard;
 window.profileManager = ProfileManager;
 window.settingsManager = SettingsManager;
 window.studyTracker = StudyTracker;
+window.captureManager = CaptureManager;
+window.music = MusicPlayer;
 
 window.addEventListener("routines-updated", () => {
   console.log("🔄 Routines updated event received, refreshing dashboard...");
@@ -76,42 +77,11 @@ window.showReminderModal = async (taskId, taskTitle) => {
 
 window.shareNote = (id) => NoteManager.share(id);
 
-// Confirm modal
+// Konfirmasi hapus bersama ada di utils/confirmDelete. Objek ini
+// dipertahankan untuk jalur Escape global di ui.js.
 window.confirmModal = {
-  open(pending, fallbackFocus = "#content-area") {
-    AppState.pendingDelete = pending;
-    const modal = document.getElementById("confirmModal");
-    if (!modal) return;
-    modal.classList.remove("hidden");
-    modal.classList.add("flex");
-    activateModalFocus(modal, {
-      initialFocus: ".btn-secondary",
-      fallbackFocus,
-      onEscape: () => this.close(),
-    });
-  },
   close() {
-    const modal = document.getElementById("confirmModal");
-    if (modal) {
-      modal.classList.add("hidden");
-      modal.classList.remove("flex");
-      deactivateModalFocus(modal);
-    }
-    AppState.pendingDelete = null;
-  },
-  async confirm() {
-    const pending = AppState.pendingDelete;
-    if (pending) {
-      console.log("🗑️ Confirming delete:", pending);
-      if (pending.type === "task") {
-        await TaskManager.delete(pending.id);
-      } else if (pending.type === "note") {
-        await NoteManager.delete(pending.id);
-      } else if (pending.type === "chat") {
-        await ChatManager.clearHistory();
-      }
-    }
-    this.close();
+    closeDeleteConfirmation();
   },
 };
 
@@ -243,11 +213,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   initToast();
   UI.init();
   Pomodoro.init();
-  MusicPlayer.init();
   NotificationManager.init();
   RoutineManager.initModalListener();
   ProfileManager.init();
   SettingsManager.init();
+  CaptureManager.init();
+  MusicPlayer.init();
 
   // Load study tracker widgets
   await StudyTracker.renderDashboardWidget();
@@ -256,7 +227,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Form handlers
   document.getElementById("taskForm")?.addEventListener("submit", (e) => TaskManager.add(e));
   document.getElementById("noteForm")?.addEventListener("submit", (e) => NoteManager.save(e));
-  document.getElementById("confirmDeleteBtn")?.addEventListener("click", () => window.confirmModal.confirm());
   // Pencarian catatan: kolom header dan kolom mobile berbagi kata kunci
   // yang sama, render dan URL diperbarui sesudah jeda ketik singkat.
   let searchTimer = null;
@@ -290,9 +260,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     e.preventDefault();
     window.handleResetPassword();
   });
-  document.getElementById("fileInput")?.addEventListener("change", (e) => ChatManager.handleFileSelect(e));
-  document.getElementById("removeImageBtn")?.addEventListener("click", () => ChatManager.clearAttachment());
-  document.getElementById("chatForm")?.addEventListener("submit", (e) => ChatManager.sendMessage(e));
 
   // Login tabs
   initLoginTabs();

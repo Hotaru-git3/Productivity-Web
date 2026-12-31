@@ -7,8 +7,10 @@ import { todayKey, isValidDateKey } from "../utils/dateLocal";
 import { TaskManager } from "./tasks";
 import { NoteManager } from "./notes";
 import { RoutineManager } from "./routines";
+import { CaptureManager, CAPTURE_MAX_LENGTH } from "./capture";
 import { Dashboard } from "./dashboard";
 import { StudyTracker } from "./studyTracker";
+import { askDeleteConfirmation } from "../utils/confirmDelete";
 import {
   MIN_FOCUS_TARGET_MINUTES,
   MAX_FOCUS_TARGET_MINUTES,
@@ -259,13 +261,13 @@ export const SettingsManager = {
         <h3 class="flex items-center gap-2 text-base font-semibold md:text-lg">
           <i class="fa-solid fa-database text-primary" aria-hidden="true"></i> Data dan cadangan
         </h3>
-        <p class="mt-1 text-sm text-muted">Ekspor berisi tugas, catatan, dan rutinitas yang sudah termuat. Impor menambah data dari file ekspor Co-Dash sebagai data baru, tanpa menimpa yang ada.</p>
+        <p class="mt-1 text-sm text-muted">Ekspor berisi tugas, catatan, rutinitas, dan tangkapan yang sudah termuat. Impor menambah data dari file ekspor Co-Dash sebagai data baru, tanpa menimpa yang ada.</p>
         <div class="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3">
           <button type="button" id="exportDataBtn" class="btn-primary min-w-0 text-sm"><i class="fa-solid fa-download" aria-hidden="true"></i> Ekspor data</button>
           <button type="button" id="importDataBtn" class="btn-secondary min-w-0 text-sm"><i class="fa-solid fa-upload" aria-hidden="true"></i> Impor data</button>
           <button type="button" id="resetDataBtn" class="btn-danger col-span-2 min-w-0 text-sm sm:col-span-1"><i class="fa-solid fa-trash-can" aria-hidden="true"></i> Hapus data</button>
         </div>
-        <p class="mt-3 text-xs text-muted">Simpan file cadangan di tempat aman. Hapus data menghapus tugas, catatan, rutinitas, riwayat chat, catatan fokus, dan pengingat milik akun ini.</p>
+        <p class="mt-3 text-xs text-muted">Simpan file cadangan di tempat aman. Hapus data menghapus tugas, catatan, rutinitas, tangkapan, catatan fokus, pengingat, dan data lama fitur yang sudah dicabut milik akun ini.</p>
         <label class="sr-only" for="importFile">File cadangan JSON</label>
         <input type="file" id="importFile" accept=".json" class="sr-only">
       </div>
@@ -279,7 +281,7 @@ export const SettingsManager = {
           <p class="text-sm"><strong>Co-Dash</strong> v1.0.0</p>
           <p class="text-xs text-muted">© 2025 Zidane Solahudin</p>
         </div>
-        <p class="mt-3 text-sm text-muted">Dashboard produktivitas mahasiswa untuk rutinitas, tugas, catatan, asisten AI, dan alat fokus.</p>
+        <p class="mt-3 text-sm text-muted">Dashboard produktivitas mahasiswa untuk rutinitas, tugas, catatan, tangkap cepat, dan alat fokus.</p>
       </div>
       </div>
 
@@ -559,8 +561,10 @@ export const SettingsManager = {
     }
   },
 
-  // Koleksi Firestore milik aplikasi ini untuk satu pengguna.
-  _userCollections: ["tasks", "notes", "routines", "chats", "dailyFocus", "reminders", "custom_reminders"],
+  // Koleksi Firestore milik aplikasi ini untuk satu pengguna. Koleksi
+  // chats adalah data lama fitur yang sudah dicabut: tidak dibaca lagi,
+  // tetapi hapus data dan hapus akun tetap membersihkannya.
+  _userCollections: ["tasks", "notes", "routines", "captures", "chats", "dailyFocus", "reminders", "custom_reminders"],
 
   async deleteAllUserData(uid) {
     let deleted = 0;
@@ -584,7 +588,13 @@ export const SettingsManager = {
       showToast("Tidak ada akun yang sedang login.", "error");
       return;
     }
-    if (!confirm("Yakin mau hapus akun? Semua data akan hilang permanen.")) return;
+    const okAccount = await askDeleteConfirmation({
+      title: "Hapus akun ini?",
+      itemName: user.email || user.displayName || "",
+      message: "Akun dan semua data akan hilang permanen. Tindakan ini tidak bisa dibatalkan.",
+      confirmLabel: "Hapus akun",
+    });
+    if (!okAccount) return;
     const captured = captureSession();
     try {
       // Data dihapus dulu, akun terakhir. Bila data gagal terhapus,
@@ -618,7 +628,7 @@ export const SettingsManager = {
       showToast("Data belum selesai dimuat, tunggu sebentar lalu ekspor lagi.", "warning");
       return;
     }
-    const strip = (items) => items.map(({ id, userId, ...rest }) => rest);
+    const strip = (items) => items.map(({ id, userId, streak, ...rest }) => rest);
     const data = {
       app: "Co-Dash",
       version: 1,
@@ -626,11 +636,13 @@ export const SettingsManager = {
       counts: {
         tasks: AppState.tasks.length,
         notes: AppState.notes.length,
-        routines: AppState.routines.length
+        routines: AppState.routines.length,
+        captures: AppState.captures.length
       },
       tasks: strip(AppState.tasks),
       notes: strip(AppState.notes),
-      routines: strip(AppState.routines)
+      routines: strip(AppState.routines),
+      captures: strip(AppState.captures)
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -640,7 +652,7 @@ export const SettingsManager = {
     a.click();
     URL.revokeObjectURL(url);
     showToast(
-      `Diekspor: ${data.counts.tasks} tugas, ${data.counts.notes} catatan, ${data.counts.routines} rutinitas.`,
+      `Diekspor: ${data.counts.tasks} tugas, ${data.counts.notes} catatan, ${data.counts.routines} rutinitas, ${data.counts.captures} tangkapan.`,
       "success"
     );
   },
@@ -648,12 +660,15 @@ export const SettingsManager = {
   // Validasi seluruh file sebelum satu pun tulisan: file rusak ditolak
   // utuh, tidak ada impor sebagian yang membingungkan.
   validateImport(data) {
+    // Bagian lama seperti chatHistory dari file ekspor versi sebelumnya
+    // ditoleransi dan diabaikan. File lama tanpa tangkapan juga aman:
+    // bagian captures boleh tidak ada.
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       return { error: "File bukan cadangan Co-Dash yang valid." };
     }
-    const sections = ["tasks", "notes", "routines"];
+    const sections = ["tasks", "notes", "routines", "captures"];
     if (!sections.some((name) => Array.isArray(data[name]))) {
-      return { error: "File tidak berisi tugas, catatan, atau rutinitas." };
+      return { error: "File tidak berisi tugas, catatan, rutinitas, atau tangkapan." };
     }
     for (const name of sections) {
       if (data[name] != null && !Array.isArray(data[name])) {
@@ -718,12 +733,21 @@ export const SettingsManager = {
         endTime: item.endTime,
         days: Array.isArray(item.days) ? item.days.filter((d) => validDays.includes(d)) : [],
         history,
-        streak: Number.isFinite(item.streak) ? Math.max(0, Math.floor(item.streak)) : 0,
         lastCompleted: isValidDateKey(item.lastCompleted) ? item.lastCompleted : null,
         createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
       });
     }
-    return { tasks, notes, routines };
+    const captures = [];
+    for (const item of data.captures || []) {
+      if (!item || typeof item !== "object" || !text(item.text, CAPTURE_MAX_LENGTH)) {
+        return { error: "Ada tangkapan yang rusak di file." };
+      }
+      captures.push({
+        text: item.text.trim(),
+        createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
+      });
+    }
+    return { tasks, notes, routines, captures };
   },
 
   async importData(event) {
@@ -751,7 +775,8 @@ export const SettingsManager = {
     const writes = [
       ...validated.tasks.map((item) => ["tasks", item]),
       ...validated.notes.map((item) => ["notes", item]),
-      ...validated.routines.map((item) => ["routines", item])
+      ...validated.routines.map((item) => ["routines", item]),
+      ...validated.captures.map((item) => ["captures", item])
     ];
     if (!writes.length) {
       showToast("File tidak berisi data untuk diimpor.", "warning");
@@ -765,12 +790,12 @@ export const SettingsManager = {
     const ok = results.filter((r) => r.status === "fulfilled").length;
     const failed = results.length - ok;
     if (!isSessionCurrent(captured)) return;
-    await Promise.allSettled([TaskManager.load(), NoteManager.load(), RoutineManager.load()]);
+    await Promise.allSettled([TaskManager.load(), NoteManager.load(), RoutineManager.load(), CaptureManager.load()]);
     if (!isSessionCurrent(captured)) return;
     Dashboard.update();
     if (failed === 0) {
       showToast(
-        `Impor selesai: ${validated.tasks.length} tugas, ${validated.notes.length} catatan, ${validated.routines.length} rutinitas ditambahkan.`,
+        `Impor selesai: ${validated.tasks.length} tugas, ${validated.notes.length} catatan, ${validated.routines.length} rutinitas, ${validated.captures.length} tangkapan ditambahkan.`,
         "success"
       );
     } else {
@@ -784,23 +809,26 @@ export const SettingsManager = {
       showToast("Login dulu untuk menghapus data.", "error");
       return;
     }
-    if (!confirm("Yakin mau hapus semua tugas, catatan, rutinitas, riwayat chat, catatan fokus, dan pengingat? Data tidak bisa dikembalikan.")) {
-      return;
-    }
+    const okData = await askDeleteConfirmation({
+      title: "Hapus semua data?",
+      message: "Semua tugas, catatan, rutinitas, tangkapan, catatan fokus, pengingat, dan data lama fitur yang sudah dicabut akan hilang. Tindakan ini tidak bisa dibatalkan.",
+      confirmLabel: "Hapus data",
+    });
+    if (!okData) return;
     try {
       const { deleted, failed } = await this.deleteAllUserData(captured.uid);
       if (!isSessionCurrent(captured)) return;
       AppState.tasks = [];
       AppState.notes = [];
       AppState.routines = [];
+      AppState.captures = [];
       AppState.activityLog = {};
       saveActivityLog();
       StudyTracker.clearCache();
       TaskManager.render();
       NoteManager.render("");
       RoutineManager.render();
-      const chatBox = document.getElementById("chatBox");
-      if (chatBox) chatBox.innerHTML = "";
+      CaptureManager.render();
       Dashboard.flushUpdate();
       StudyTracker.renderDashboardWidget({ force: true });
       StudyTracker.renderToolsChart({ force: true });
@@ -808,7 +836,7 @@ export const SettingsManager = {
         showToast(`Semua data terhapus (${deleted} dokumen).`, "success");
       } else {
         showToast(`${deleted} dokumen terhapus, ${failed} gagal. Muat ulang untuk memeriksa sisanya.`, "error");
-        await Promise.allSettled([TaskManager.load(), NoteManager.load(), RoutineManager.load()]);
+        await Promise.allSettled([TaskManager.load(), NoteManager.load(), RoutineManager.load(), CaptureManager.load()]);
       }
     } catch (err) {
       if (isSessionCurrent(captured)) {

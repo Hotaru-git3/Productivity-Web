@@ -109,23 +109,6 @@ export function deadlineLabel(daysLeft) {
   return `${daysLeft} hari lagi`;
 }
 
-// Streak rutinitas menghormati jadwal hari: hari tanpa jadwal dilewati,
-// hari terjadwal yang belum dicentang hari ini belum memutus streak,
-// hari terjadwal kemarin yang kosong memutusnya.
-export function routineStreak(history, days, now = new Date()) {
-  const safe = history && typeof history === "object" ? history : {};
-  let streak = 0;
-  const today = todayKey(now);
-  for (let i = 0; i < 365; i++) {
-    const key = addDaysToKey(today, -i);
-    const date = parseDateKey(key);
-    if (!isScheduledOnDay(days, date)) continue;
-    if (safe[key]) streak++;
-    else if (i > 0) break;
-  }
-  return streak;
-}
-
 // Persen konsistensi 7 hari terakhir dengan penyebut hari terjadwal saja.
 export function routineCompletionRate(history, days, now = new Date()) {
   const safe = history && typeof history === "object" ? history : {};

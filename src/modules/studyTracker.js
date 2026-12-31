@@ -86,17 +86,19 @@ export const StudyTracker = {
       if (fresh) return fresh;
     }
     let weekly = [];
+    let loadFailed = false;
     try {
       weekly = await this.getWeeklyFocusData();
     } catch (error) {
       console.error("Failed to load focus data:", error);
       weekly = [];
+      loadFailed = true;
     }
     if (!isSessionCurrent(captured)) return null;
     const today = todayKey();
     const todayMinutes = weekly.find(d => d.date === today)?.minutes || 0;
     this._dashboardCache = {
-      uid: captured.uid, dayKey: today, todayMinutes, weekly, fetchedAt: Date.now()
+      uid: captured.uid, dayKey: today, todayMinutes, weekly, loadFailed, fetchedAt: Date.now()
     };
     return this._dashboardCache;
   },
@@ -332,36 +334,38 @@ export const StudyTracker = {
     showToast(`Target fokus diubah jadi ${saved} menit per hari.`, "success");
   },
 
-  async renderToolsChart({ force = false } = {}) {
+  _emptyWeek() {
+    return weekKeysMonSun().map(date => ({
+      date, minutes: 0,
+      label: parseDateKey(date).toLocaleDateString('id-ID', { weekday: 'short' })
+    }));
+  },
+
+  // Kartu Fokus minggu ini selalu ter-render di menu Alat, dengan
+  // data, keadaan kosong, atau catatan gagal muat yang jujur.
+  // Tidak ada jalur yang membiarkan container-nya kosong diam diam.
+  paintToolsChart(data, note = "") {
     const container = document.getElementById("weeklyFocusChart");
     if (!container) return;
-
-    let data = [];
-    if (AppState.currentUser) {
-      const cache = await this._loadWeekly({ force });
-      if (!cache) return;
-      data = cache.weekly;
-    } else {
-      data = weekKeysMonSun().map(date => ({
-        date, minutes: 0,
-        label: parseDateKey(date).toLocaleDateString('id-ID', { weekday: 'short' })
-      }));
-    }
-    const maxMinutes = Math.max(...data.map(d => d.minutes), 60);
+    const days = Array.isArray(data) && data.length === 7 ? data : this._emptyWeek();
+    const maxMinutes = Math.max(...days.map(d => d.minutes), 60);
     const today = todayKey();
-
+    const total = days.reduce((sum, d) => sum + d.minutes, 0);
+    const emptyNote = note || (total === 0
+      ? "Belum ada fokus tercatat minggu ini. Selesaikan satu sesi Pomodoro, menitnya muncul di sini."
+      : "");
     container.innerHTML = `
       <div class="card mt-4 p-5 lg:mt-5">
         <h3 class="font-bold">Fokus minggu ini</h3>
         <p class="mb-4 mt-0.5 text-xs text-muted">Menit fokus per hari, Senin sampai Minggu.</p>
         <div class="flex items-end gap-2 h-48">
-          ${data.map(day => `
+          ${days.map(day => `
             <div class="flex-1 flex flex-col items-center gap-1 group">
               <div class="relative w-full flex justify-center">
                 <div class="w-full max-w-[40px] overflow-hidden rounded-t-[6px] bg-accent-soft"
-                  style="height: ${(day.minutes / maxMinutes) * 140}px">
+                  style="height: ${Math.max((day.minutes / maxMinutes) * 140, 6)}px">
                   <div class="w-full rounded-t-[6px] bg-primary"
-                    style="height: ${(day.minutes / maxMinutes) * 140}px">
+                    style="height: ${Math.max((day.minutes / maxMinutes) * 140, 6)}px">
                   </div>
                 </div>
                 <span class="absolute -top-6 text-xs font-bold text-primary">
@@ -372,8 +376,34 @@ export const StudyTracker = {
             </div>
           `).join('')}
         </div>
-        <p class="mt-4 text-center text-sm text-muted">Total <strong class="text-ink">${data.reduce((sum, d) => sum + d.minutes, 0)} menit</strong> fokus minggu ini.</p>
+        <p class="mt-4 text-center text-sm text-muted">Total <strong class="text-ink">${total} menit</strong> fokus minggu ini.</p>
+        ${emptyNote ? `<p class="mt-1 text-center text-xs text-muted">${emptyNote}</p>` : ""}
       </div>
     `;
+  },
+
+  async renderToolsChart({ force = false } = {}) {
+    const container = document.getElementById("weeklyFocusChart");
+    if (!container) return;
+    // Catat kartu kosong lebih dulu supaya menu Alat tidak pernah
+    // tampil tanpa kartu ini selama data dimuat atau bila sesi
+    // berganti di tengah jalan.
+    if (!container.innerHTML.trim()) this.paintToolsChart(this._emptyWeek());
+    if (!AppState.currentUser) {
+      this.paintToolsChart(this._emptyWeek());
+      return;
+    }
+    const cache = await this._loadWeekly({ force });
+    if (!cache) {
+      this.paintToolsChart(this._emptyWeek(),
+        "Data fokus belum bisa dimuat sekarang. Buka lagi menu ini sebentar lagi.");
+      return;
+    }
+    if (cache.loadFailed) {
+      this.paintToolsChart(this._emptyWeek(),
+        "Data fokus gagal dimuat. Periksa koneksi, lalu buka lagi menu ini.");
+      return;
+    }
+    this.paintToolsChart(cache.weekly);
   }
 };

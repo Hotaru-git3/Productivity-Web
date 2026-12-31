@@ -182,22 +182,11 @@ export const NotificationManager = {
         summary += `  - ${t.title} (${daysUntilDeadline(t.deadline)} hari lagi)\n`;
       });
     }
-    summary += `\nTotal catatan: ${AppState.notes.length}\n`;
-    summary += `Streak: ${this.getStreak()} hari aktif`;
+    summary += `\nTotal catatan: ${AppState.notes.length}`;
 
     this.send("Ringkasan harian", summary, { tabId: "dashboard", tag: "daily_summary" });
   },
 
-  getStreak() {
-    let streak = 0;
-    const today = todayKey();
-    for (let i = 0; i < 365; i++) {
-      const dateStr = addDaysToKey(today, -i);
-      if (AppState.activityLog[dateStr] > 0) streak++;
-      else if (i > 0) break;
-    }
-    return streak;
-  },
 
   async setCustomReminder(title, message, datetime, taskId = null) {
     const captured = captureSession();

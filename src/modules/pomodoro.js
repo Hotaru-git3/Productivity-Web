@@ -140,7 +140,7 @@ export const Pomodoro = {
       window.dispatchEvent(new CustomEvent("session-logged"));
     } else {
       showToast("Waktu fokus selesai, tetapi sesi gagal dicatat ke server.", "error");
-      // Heatmap dan streak tetap disegarkan dari catatan lokal.
+      // Heatmap tetap disegarkan dari catatan lokal.
       window.dispatchEvent(new CustomEvent("session-logged-local"));
     }
     this.playAlarm();

@@ -126,8 +126,7 @@ input[type="checkbox"],
 input[type="radio"],
 [onclick],
 .nav-btn,
-.bottom-nav-btn,
-.music-btn {
+.bottom-nav-btn {
   cursor: pointer;
 }
 
@@ -1144,52 +1143,6 @@ body.drawer-open #content-area {
   outline-offset: 1px;
 }
 
-/* ---------- Chat ---------- */
-
-/* Tinggi panel mengikuti padding area konten tiap breakpoint:
-   mobile 16+88, tablet 24+88, desktop 24+32, header selalu 64. */
-.chat-panel {
-  height: calc(100dvh - 64px - 104px - env(safe-area-inset-bottom));
-  min-height: 360px;
-}
-
-@media (min-width: 640px) {
-  .chat-panel {
-    height: calc(100dvh - 64px - 112px - env(safe-area-inset-bottom));
-  }
-}
-
-@media (min-width: 1024px) {
-  .chat-panel {
-    height: calc(100dvh - 64px - 56px);
-  }
-}
-
-.chat-bubble-user {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-radius: 12px 12px 4px 12px;
-}
-
-.chat-bubble-ai {
-  background: var(--surface-2);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 12px 12px 12px 4px;
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
-#chatBox {
-  scroll-behavior: smooth;
-}
-
 /* ---------- Alat ---------- */
 
 .timer-display {
@@ -1197,6 +1150,9 @@ body.drawer-open #content-area {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
+
+
+/* ---------- Musik belajar ---------- */
 
 .music-btn {
   display: inline-flex;
@@ -1240,13 +1196,36 @@ input[type="range"] {
   overflow-y: auto;
 }
 
-/* Pop up target fokus: di mobile menempel bawah seperti bottom sheet. */
+/* Semua modal di HP satu pola: kartu bawah yang tepinya sejajar
+   persis dengan padding konten halaman (1rem), lebar mengikuti
+   wadah konten, bukan melayang lebih sempit atau nempel tepi
+   layar. Berlaku untuk catatan, tangkap cepat, rutinitas, target
+   fokus, profil, konfirmasi, dan reset password. */
 @media (max-width: 639px) {
-  .target-modal-panel {
-    border-radius: 16px 16px 0 0;
-    border-bottom: 0;
-    max-height: calc(100dvh - 1rem);
-    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  .modal-backdrop {
+    align-items: flex-end !important;
+    padding: 1rem !important;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom)) !important;
+  }
+
+  .modal-panel {
+    width: 100%;
+    max-width: none !important;
+    max-height: calc(100dvh - 2rem - env(safe-area-inset-bottom));
+  }
+
+  /* Pengecualian: konfirmasi hapus yang pendek di tengah layar,
+     bukan kartu bawah, supaya terasa sebagai konfirmasi tegas dan
+     tidak ketukar dengan formulir. Lebarnya tetap dibatasi dan
+     tepinya tidak nempel layar. */
+  .modal-backdrop.confirm-center {
+    align-items: center !important;
+    padding: 1rem !important;
+  }
+
+  .modal-backdrop.confirm-center .modal-panel {
+    width: 100%;
+    max-width: 20rem !important;
   }
 }
 
@@ -1288,6 +1267,86 @@ input[type="range"] {
 .toast-error .toast-icon { color: var(--danger); }
 .toast-warning .toast-icon { color: var(--warning); }
 .toast-info .toast-icon { color: var(--muted); }
+
+
+/* ---------- Tangkap cepat ---------- */
+
+/* Penanda jumlah belum dirapikan di menu sidebar dan tombol
+   Dashboard: teks kecil, bukan badge kapsul berlebihan. */
+.capture-count {
+  min-width: 1.5rem;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+
+
+.capture-inbox-item {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+}
+
+.capture-kbd {
+  padding: 0.125rem 0.375rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+
+.capture-destination {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 64px;
+  padding: 0.625rem 0.375rem;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.capture-destination:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.capture-destination:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.capture-destination:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+body.capture-open #content-area {
+  overflow: hidden;
+}
 
 /* ---------- Pengaturan ---------- */
 
@@ -1419,9 +1478,6 @@ body:has(#mainDashboard.flex) {
     transition-delay: 0ms !important;
   }
 
-  #chatBox {
-    scroll-behavior: auto;
-  }
 
   .btn-primary:hover,
   .btn-secondary:hover,

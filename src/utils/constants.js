@@ -28,6 +28,8 @@ export function getWordOfDay(now = new Date()) {
   return DEFAULT_WORDS[index];
 }
 
+
+export const POMODORO_DURATION = 25 * 60;
 export const MUSIC_PLAYLISTS = {
   lofi: { name: "Lo-Fi Study Beats", file: "/music/lofi.mp3", icon: "fa-headphones" },
   classical: { name: "Classical for Studying", file: "/music/classical.mp3", icon: "fa-music" },
@@ -35,5 +37,4 @@ export const MUSIC_PLAYLISTS = {
   nature: { name: "Nature Sounds", file: "/music/nature.mp3", icon: "fa-tree" }
 };
 
-export const POMODORO_DURATION = 25 * 60;
 export const ALARM_SOUND_URL = "/music/alarm.mp3";

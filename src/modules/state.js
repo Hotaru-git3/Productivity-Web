@@ -15,11 +15,11 @@ export const AppState = {
   tasks: [],
   routines: [],
   notes: [],
+  captures: [],
   // Kosong sampai login: activityLog sekarang per uid, kunci lama tanpa
   // uid tidak lagi dimuat membabi buta sebelum tahu pemiliknya.
   activityLog: {},
   taskFilter: "all",
-  pendingDelete: null,
   currentUser: null,
   dataLoaded: false,
   pomodoro: { time: 25 * 60, interval: null }
@@ -133,6 +133,6 @@ export function resetState() {
   AppState.tasks = [];
   AppState.routines = [];
   AppState.notes = [];
+  AppState.captures = [];
   AppState.taskFilter = "all";
-  AppState.pendingDelete = null;
 }

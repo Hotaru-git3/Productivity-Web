@@ -8,7 +8,7 @@ export const VALID_TABS = [
   "routines",
   "tasks",
   "notes",
-  "chat",
+  "capture",
   "tools",
   "settings",
 ];

@@ -125,7 +125,6 @@ clearUserInfo() {
   // Hitung statistik
   const totalTasksDone = AppState.tasks.filter(t => t.done).length;
   const totalNotes = AppState.notes.length;
-  const streak = window.Dashboard?.getStreak() || 0;
   
   const modal = document.createElement("div");
   modal.id = "profileModal";
@@ -155,7 +154,7 @@ clearUserInfo() {
       </div>
       
       <!-- Stats Cards -->
-      <div class="mb-4 grid grid-cols-3 divide-x divide-line rounded-xl border border-line p-3">
+      <div class="mb-4 grid grid-cols-2 divide-x divide-line rounded-xl border border-line p-3">
         <div class="text-center">
           <p class="text-2xl font-bold text-primary">${totalTasksDone}</p>
           <p class="text-xs text-muted">Tugas selesai</p>
@@ -163,10 +162,6 @@ clearUserInfo() {
         <div class="text-center">
           <p class="text-2xl font-bold text-primary">${totalNotes}</p>
           <p class="text-xs text-muted">Catatan</p>
-        </div>
-        <div class="text-center">
-          <p class="text-2xl font-bold text-primary">${streak}</p>
-          <p class="text-xs text-muted">Hari beruntun</p>
         </div>
       </div>
       

@@ -3,13 +3,11 @@ import { Dashboard } from "./dashboard";
 import { getWordOfDay } from "../utils/constants";
 import { TaskManager, clearTaskSessionState } from "./tasks";
 import { NoteManager, clearNoteSessionState } from "./notes";
-import { ChatManager, clearChatSessionState } from "./chat";
 import { RoutineManager, clearRoutineSessionState } from "./routines";
+import { CaptureManager, clearCaptureSessionState } from "./capture";
 import { StudyTracker } from "./studyTracker";
 import { todayKey } from "../utils/dateLocal";
 
-import { fetchWeatherAuto } from './weather.js';
-import { escapeHtml } from "../utils/escape";
 import { isAnyModalOpen } from "../utils/modalFocus";
 import { buildRoute, parseRoute, VALID_TABS } from "../utils/router";
 
@@ -22,59 +20,6 @@ export const renderCurrentDate = () => {
   // Pake Intl.DateTimeFormat biar dapet format lokal yang enak dibaca
   const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
   dateElement.innerText = today.toLocaleDateString('id-ID', options);
-};
-
-// src/modules/ui.js
-
-export const updateDashboardInfo = async () => {
-  const weatherEl = document.getElementById("weatherDisplay");
-  const dateEl = document.getElementById("dateDisplay");
-  if (!weatherEl) return;
-
-  // Render Tanggal tetep jalan
-  const now = new Date();
-  if (dateEl) {
-    dateEl.innerText = now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  }
-
-  // Minta lokasi tanpa fallback
-  if (navigator.geolocation) {
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        // KONDISI SUKSES: Render cuaca asli
-        const data = await fetchWeatherAuto(pos.coords.latitude, pos.coords.longitude);
-        if (data) {
-          weatherEl.innerHTML = `
-  <div class="flex items-center gap-3 card p-2 px-4 rounded-xl border border-line animate-fade-in">
-    <i class="fa-solid ${escapeHtml(data.iconClass)} text-2xl" aria-hidden="true"></i>
-    <div class="min-w-0 text-left">
-      <p class="text-xl font-bold leading-none">${escapeHtml(data.temp)}°C</p>
-      <p class="mt-1 break-words text-xs font-bold uppercase tracking-wide text-primary">${escapeHtml(data.area)} - ${escapeHtml(data.desc)}</p>
-    </div>
-  </div>
-`;
-        } else {
-          weatherEl.innerHTML = `
-            <div class="inline-flex items-center gap-2 rounded-[11px] bg-surface-2 px-3 py-2 text-xs font-semibold text-muted">
-              <i class="fa-solid fa-cloud" aria-hidden="true"></i> Cuaca tidak tersedia saat ini
-            </div>
-          `;
-        }
-      },
-      (err) => {
-        // KONDISI ERROR/DITOLAK: Tampilkan pesan error, jangan fallback ke Jakarta
-        console.warn("Geolocation Error:", err.message);
-        weatherEl.innerHTML = `
-          <div class="inline-flex items-center gap-2 rounded-[11px] bg-danger-soft px-3 py-2 text-xs font-semibold text-danger">
-            <i class="fa-solid fa-location-dot" aria-hidden="true"></i> Izin lokasi diperlukan untuk cuaca
-          </div>
-        `;
-      },
-      { timeout: 10000, maximumAge: 10 * 60 * 1000 }
-    );
-  } else {
-    weatherEl.innerHTML = `<span class="text-xs text-muted">Browser tidak mendukung lokasi</span>`;
-  }
 };
 
 let lastWordDayKey = null;
@@ -109,6 +54,7 @@ export const UI = {
     this.sidebar = document.getElementById("sidebar");
     this.overlay = document.getElementById("overlay");
     this.initTheme();
+    renderCurrentDate();
     this.initEventListeners();
     this.syncSidebarAccessibility();
     window.addEventListener("resize", () => this.syncSidebarAccessibility());
@@ -121,7 +67,7 @@ export const UI = {
     this.scheduleMidnightRefresh();
   },
 
-  // Lewat tengah malam kata hari ini, streak, dan label hari disegarkan
+  // Lewat tengah malam kata hari ini dan label hari disegarkan
   // tanpa menunggu pengguna berpindah menu.
   scheduleMidnightRefresh() {
     const now = new Date();
@@ -173,6 +119,7 @@ export const UI = {
     if (tabId === "settings") {
       window.settingsManager?.refreshUserFields?.();
     }
+    if (tabId === "dashboard") CaptureManager.render();
     if (tabId === "tasks") TaskManager.getFilterFromURL();
     if (tabId === "notes") NoteManager.getSearchFromURL();
 
@@ -400,7 +347,7 @@ export const UI = {
     clearTaskSessionState();
     clearNoteSessionState();
     clearRoutineSessionState();
-    clearChatSessionState();
+    clearCaptureSessionState();
     StudyTracker.clearCache();
     StudyTracker.closeTargetModal({ restoreFocus: false });
     window.pomodoro?.stopAll?.();
@@ -413,9 +360,10 @@ export const UI = {
     TaskManager.render();
     NoteManager.render("");
     RoutineManager.render();
+    CaptureManager.render();
     Dashboard.flushUpdate();
 
-    ["globalSearch", "notesSearchMobile", "chatInput", "taskInput", "taskDeadline"].forEach((id) => {
+    ["globalSearch", "notesSearchMobile", "taskInput", "taskDeadline"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
@@ -427,8 +375,6 @@ export const UI = {
 
     const welcomeText = document.getElementById("welcomeText");
     if (welcomeText) welcomeText.innerText = "Halo";
-    const weatherEl = document.getElementById("weatherDisplay");
-    if (weatherEl) weatherEl.innerHTML = '<span class="text-xs text-muted">Memeriksa cuaca...</span>';
   },
 
   async renderAuthState(user) {
@@ -480,18 +426,17 @@ export const UI = {
     requestAnimationFrame(() => this.updateNavIndicator());
     renderCurrentDate();
 
-    // Empat koleksi dimuat paralel, kegagalan satu tidak menahan lainnya.
+    // Koleksi dimuat paralel, kegagalan satu tidak menahan lainnya.
     this._loadPromise = (async () => {
       await Promise.allSettled([
         TaskManager.load(),
         NoteManager.load(),
-        ChatManager.load(),
-        RoutineManager.load()
+        RoutineManager.load(),
+        CaptureManager.load()
       ]);
       if (!isSessionCurrent(captured)) return;
       AppState.dataLoaded = true;
       Dashboard.update();
-      updateDashboardInfo();
       window.settingsManager?.refreshUserFields?.();
       window.profileManager?.updateUserInfo?.();
     })();
